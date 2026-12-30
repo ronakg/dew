@@ -295,31 +295,33 @@ class CurveGraphGeometryTest {
                 for (days in dayCounts) {
                     for (rainMode in RainDisplayMode.entries) {
                         for (useTopBar in listOf(false, true)) {
-                            val budget = GraphGeometry.resolveBitmapBudget(
-                                sdkInt = sdk,
-                                sizeBucketCount = buckets,
-                                dayCount = days,
-                                showDates = useTopBar,
-                                rainMode = rainMode,
-                                useTopBar = useTopBar
-                            )
-                            val totalBytes = budget.totalBytesForDays(days) * buckets
-                            val cap = if (sdk < Build.VERSION_CODES.P) {
-                                GraphGeometry.LEGACY_TOTAL_IPC_MAX_BYTES
-                            } else {
-                                GraphGeometry.MODERN_TOTAL_IPC_MAX_BYTES
-                            }
-                            assertTrue(
-                                "sdk=$sdk buckets=$buckets days=$days rain=$rainMode topBar=$useTopBar: total=$totalBytes > cap=$cap",
-                                totalBytes <= cap
-                            )
-                            if (sdk < Build.VERSION_CODES.Q) {
-                                assertEquals(0L, budget.dayLabelMaxBytes)
-                                assertEquals(0L, budget.dateRowMaxBytes)
-                                assertEquals(0L, budget.rainRowMaxBytes)
-                            }
-                            if (sdk < Build.VERSION_CODES.P) {
-                                assertEquals(0L, budget.rainGraphMaxBytes)
+                            for (showDates in listOf(false, true)) {
+                                val budget = GraphGeometry.resolveBitmapBudget(
+                                    sdkInt = sdk,
+                                    sizeBucketCount = buckets,
+                                    dayCount = days,
+                                    showDates = showDates,
+                                    rainMode = rainMode,
+                                    useTopBar = useTopBar
+                                )
+                                val totalBytes = budget.totalBytesForDays(days) * buckets
+                                val cap = if (sdk < Build.VERSION_CODES.P) {
+                                    GraphGeometry.LEGACY_TOTAL_IPC_MAX_BYTES
+                                } else {
+                                    GraphGeometry.MODERN_TOTAL_IPC_MAX_BYTES
+                                }
+                                assertTrue(
+                                    "sdk=$sdk buckets=$buckets days=$days rain=$rainMode topBar=$useTopBar dates=$showDates: total=$totalBytes > cap=$cap",
+                                    totalBytes <= cap
+                                )
+                                if (sdk < Build.VERSION_CODES.Q) {
+                                    assertEquals(0L, budget.dayLabelMaxBytes)
+                                    assertEquals(0L, budget.dateRowMaxBytes)
+                                    assertEquals(0L, budget.rainRowMaxBytes)
+                                }
+                                if (sdk < Build.VERSION_CODES.P) {
+                                    assertEquals(0L, budget.rainGraphMaxBytes)
+                                }
                             }
                         }
                     }
@@ -401,6 +403,7 @@ class CurveGraphGeometryTest {
         )
         assertTrue(tallPixelLayout.isTall)
         assertFalse(tallPixelLayout.useTopBar)
+        assertFalse(tallPixelLayout.showDates)
         assertEquals(7, tallPixelLayout.dayCount)
         assertEquals(WidgetTokens.TALL_RAIL_WIDTH_DP, tallPixelLayout.railWidthDp)
         assertEquals(WidgetTokens.TALL_WEATHER_ICON_DP, tallPixelLayout.weatherIconDp)
@@ -417,9 +420,37 @@ class CurveGraphGeometryTest {
         )
         assertTrue(expanded4x3.useTopBar)
         assertTrue(expanded4x3.showDates)
+        assertTrue(expanded4x3.curveHeightDp >= WidgetTokens.CURVE_FLOOR_WITH_TOP_BAR_DP)
         assertEquals(0, expanded4x3.railWidthDp)
         assertEquals(7, expanded4x3.dayCount)
         assertEquals(RainDisplayMode.TEXT, expanded4x3.rainMode)
+
+        // 4B. Wide tablet mid-height (540x240, 540x268) uses height-only chrome; 540x240 stays on left rail
+        val tabletShort = WidgetTokens.resolveLayout(
+            widthDp = 540f,
+            heightDp = 240f,
+            fontScale = 1.0f,
+            days = rainyWeek,
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        )
+        assertTrue(tabletShort.isTall)
+        assertFalse(tabletShort.isSpacious)
+        assertFalse(tabletShort.useTopBar)
+        assertTrue(tabletShort.showDates)
+        assertTrue(tabletShort.curveHeightDp >= WidgetTokens.CURVE_FLOOR_WITH_TOP_BAR_DP)
+
+        val tabletMed = WidgetTokens.resolveLayout(
+            widthDp = 540f,
+            heightDp = 268f,
+            fontScale = 1.0f,
+            days = rainyWeek,
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        )
+        assertTrue(tabletMed.isTall)
+        assertFalse(tabletMed.isSpacious)
+        assertTrue(tabletMed.useTopBar)
+        assertTrue(tabletMed.showDates)
+        assertTrue(tabletMed.curveHeightDp >= WidgetTokens.CURVE_FLOOR_WITH_TOP_BAR_DP)
 
         // 5. Tall 4x4 (360x350) upgrades rain % to BAR_GRAPH on API 28+, collapses to NONE on dry weeks
         val tall4x4Rainy = WidgetTokens.resolveLayout(
@@ -490,7 +521,7 @@ class CurveGraphGeometryTest {
         assertEquals(5, narrowLateRain.dayCount)
         assertEquals(RainDisplayMode.NONE, narrowLateRain.rainMode)
 
-        // Shedding priority on borderline 240dp height at 1.5x font scale: secondary dates shed before primary rain TEXT
+        // Shedding priority on borderline 240dp height at 1.5x font scale: rail stays on side to protect curve
         val tightTopBar = WidgetTokens.resolveLayout(
             widthDp = 360f,
             heightDp = 240f,
@@ -498,9 +529,42 @@ class CurveGraphGeometryTest {
             days = rainyWeek,
             sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
         )
-        assertTrue(tightTopBar.useTopBar)
-        assertFalse(tightTopBar.showDates)
+        assertFalse(tightTopBar.useTopBar)
+        assertTrue(tightTopBar.showDates)
         assertEquals(RainDisplayMode.TEXT, tightTopBar.rainMode)
+
+        // Borderline 5 -> 7 day flip where late rain only becomes visible in top-bar width
+        val dayFlipLateRain = WidgetTokens.resolveLayout(
+            widthDp = 280f,
+            heightDp = 240f,
+            fontScale = 1.0f,
+            days = lateRainOnly,
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        )
+        assertFalse(dayFlipLateRain.useTopBar)
+        assertEquals(5, dayFlipLateRain.dayCount)
+        assertEquals(RainDisplayMode.NONE, dayFlipLateRain.rainMode)
+
+        // Borderline column growth where top-bar width uncaps row heights and drops curve below floor
+        val columnGrowth = WidgetTokens.resolveLayout(
+            widthDp = 335f,
+            heightDp = 271f,
+            fontScale = 1.2f,
+            days = rainyWeek,
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        )
+        assertFalse(columnGrowth.useTopBar)
+
+        // Preserve higher-priority BAR_GRAPH in rail mode instead of shedding it to promote top bar
+        val preserveRainGraph = WidgetTokens.resolveLayout(
+            widthDp = 360f,
+            heightDp = 310f,
+            fontScale = 1.45f,
+            days = rainyWeek,
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        )
+        assertFalse(preserveRainGraph.useTopBar)
+        assertEquals(RainDisplayMode.BAR_GRAPH, preserveRainGraph.rainMode)
 
         val widths = listOf(220f, 250f, 296f, 315f, 328f, 360f, 400f, 460f, 540f)
         val heights = listOf(135f, 172f, 195f, 240f, 280f, 320f, 360f)
@@ -525,9 +589,31 @@ class CurveGraphGeometryTest {
                         "w=$w h=$h s=$s: curveHeight=${layout.curveHeightDp} below floor",
                         layout.curveHeightDp >= WidgetTokens.CURVE_MIN_HEIGHT_DP
                     )
+                    if (layout.useTopBar) {
+                        assertTrue(
+                            "w=$w h=$h s=$s: topBar curveHeight=${layout.curveHeightDp} below top-bar floor",
+                            layout.curveHeightDp >= WidgetTokens.CURVE_FLOOR_WITH_TOP_BAR_DP
+                        )
+                    }
                 }
             }
         }
+    }
+
+    @Test
+    fun minReadableCurveHeightDp_matchesLabelPaddingAndScalesWithFontScale() {
+        val standard1x = GraphGeometry.minReadableCurveHeightDp(isTall = false, isSpacious = false, effectiveFontScale = 1.0f)
+        val (stdTop, stdBot) = GraphGeometry.tempLabelPaddingNeedPx(
+            tempTextPx = GraphGeometry.TEMP_TODAY_FONT_DP,
+            scale = 1f
+        )
+        assertEquals(2f * (stdTop + stdBot), standard1x, 0.01f)
+
+        val tall1x = GraphGeometry.minReadableCurveHeightDp(isTall = true, isSpacious = false, effectiveFontScale = 1.0f)
+        val spacious1x = GraphGeometry.minReadableCurveHeightDp(isTall = true, isSpacious = true, effectiveFontScale = 1.0f)
+        val tall145x = GraphGeometry.minReadableCurveHeightDp(isTall = true, isSpacious = false, effectiveFontScale = 1.45f)
+        assertTrue(standard1x < tall1x && tall1x < spacious1x)
+        assertTrue(tall1x < tall145x)
     }
 
     @Test
