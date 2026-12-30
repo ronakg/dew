@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Dew Widgets</string>
+    <string name="widget_7day_name">7-Day Forecast</string>
+    <string name="widget_7day_description">7-day Material You weather forecast with high and low temperature curves, daily conditions, and rain probability.</string>
+</resources>

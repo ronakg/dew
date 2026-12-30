@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- API 26-30 M3 dark surface fallbacks (12-tone card-to-rail contrast) -->
+    <color name="widget_surface_container">#FF191C22</color>
+    <color name="widget_rail_surface">#FF343842</color>
+
+    <!-- High-contrast dark-mode semantic temperature curve hues (warm coral-amber pops on red-tinted dark surfaces) -->
+    <color name="widget_high_curve">#FFFFA372</color>
+    <color name="widget_low_curve">#FF7CC4FA</color>
+</resources>
