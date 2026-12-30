@@ -196,6 +196,27 @@ class CurveGraphGeometryTest {
         )
         val curveModernBytes = GraphGeometry.CURVE_LAYER_COUNT.toLong() * cwModern * chModern * 4L
         assertTrue(curveModernBytes <= GraphGeometry.MODERN_CURVE_MAX_BYTES)
+
+        // API 26-28 adds zero day/rain bitmap overhead (Glance Text fallback)
+        assertEquals(0L, GraphGeometry.dayLabelMaxBytes(Build.VERSION_CODES.O))
+        assertEquals(0L, GraphGeometry.rainRowMaxBytes(Build.VERSION_CODES.P))
+
+        // API 29+ combined budget: curve + rail + 7*day + rain = 2352 KiB/orientation (< 2.3 MiB)
+        val modernTotalPerOrientation = GraphGeometry.curveMaxBytes(Build.VERSION_CODES.Q) +
+            GraphGeometry.labelMaxBytes(Build.VERSION_CODES.Q) +
+            7L * GraphGeometry.dayLabelMaxBytes(Build.VERSION_CODES.Q) +
+            GraphGeometry.rainRowMaxBytes(Build.VERSION_CODES.Q)
+        assertTrue(modernTotalPerOrientation <= 2352 * 1024L)
+    }
+
+    @Test
+    fun rowHeightHelpers_matchEstimateCurveHeightDp() {
+        val layout = WidgetTokens.resolveLayout(widthDp = 360f, heightDp = 186f, fontScale = 1.0f)
+        val dryCurveHeight = GraphGeometry.estimateCurveHeightDp(186f, layout, hasAnyRain = false)
+        val wetCurveHeight = GraphGeometry.estimateCurveHeightDp(186f, layout, hasAnyRain = true)
+        val expectedRainHeight = GraphGeometry.rainRowHeightDp(layout)
+        assertEquals(expectedRainHeight, dryCurveHeight - wetCurveHeight, 0.01f)
+        assertTrue(GraphGeometry.dayRowHeightDp(layout) > layout.dayRenderedDp)
     }
 
     @Test

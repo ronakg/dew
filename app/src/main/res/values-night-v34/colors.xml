@@ -3,4 +3,8 @@
     <!-- API 34+ live Material You dark surfaces (12-tone card-to-rail separation) -->
     <color name="widget_surface_container">@android:color/system_surface_container_low_dark</color>
     <color name="widget_rail_surface">@android:color/system_surface_container_highest_dark</color>
+    <color name="widget_primary">@android:color/system_primary_dark</color>
+    <color name="widget_on_primary">@android:color/system_on_primary_dark</color>
+    <color name="widget_on_surface">@android:color/system_on_surface_dark</color>
+    <color name="widget_on_surface_variant">@android:color/system_on_surface_variant_dark</color>
 </resources>

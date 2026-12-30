@@ -1,5 +1,6 @@
 package com.dew.widgets.widgets
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -8,11 +9,16 @@ import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Typeface
+import android.graphics.fonts.Font
+import android.graphics.fonts.FontFamily
 import android.os.Build
 import android.text.TextPaint
+import android.util.Log
+import com.dew.widgets.R
 import com.dew.widgets.data.DailyForecast
 import com.dew.widgets.data.TemperatureUnit
 import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -198,6 +204,11 @@ object GraphGeometry {
     const val MODERN_CURVE_MAX_BYTES = 2 * 1024 * 1024
     const val MODERN_LABEL_MAX_BYTES = 128 * 1024
 
+    // API 29+ rounded Google Sans Flex day/rain bitmap budgets (+176 KiB/orientation total).
+    // API 26-28 keeps Glance Text for day/rain rows (zero extra Binder IPC overhead).
+    const val MODERN_DAY_LABEL_MAX_BYTES = 16 * 1024
+    const val MODERN_RAIN_ROW_MAX_BYTES = 64 * 1024
+
     const val TODAY_NODE_RADIUS = 3.2f
     const val TODAY_NODE_STROKE = 2.0f
     const val TIGHT_TODAY_NODE_RADIUS = 2.2f
@@ -225,6 +236,21 @@ object GraphGeometry {
     fun labelMaxBytes(sdkInt: Int = Build.VERSION.SDK_INT): Long =
         if (sdkInt < Build.VERSION_CODES.P) LEGACY_LABEL_MAX_BYTES.toLong() else MODERN_LABEL_MAX_BYTES.toLong()
 
+    fun dayLabelMaxBytes(sdkInt: Int = Build.VERSION.SDK_INT): Long =
+        if (sdkInt >= Build.VERSION_CODES.Q) MODERN_DAY_LABEL_MAX_BYTES.toLong() else 0L
+
+    fun rainRowMaxBytes(sdkInt: Int = Build.VERSION.SDK_INT): Long =
+        if (sdkInt >= Build.VERSION_CODES.Q) MODERN_RAIN_ROW_MAX_BYTES.toLong() else 0L
+
+    fun dayLabelHeightDp(layout: WidgetLayoutMetrics): Float =
+        layout.dayRenderedDp * TEXT_LINE_HEIGHT_FACTOR
+
+    fun dayRowHeightDp(layout: WidgetLayoutMetrics): Float =
+        dayLabelHeightDp(layout) + WidgetTokens.DAY_PILL_VERTICAL_PAD_DP * 2f
+
+    fun rainRowHeightDp(layout: WidgetLayoutMetrics): Float =
+        layout.rainBaseDp * layout.effectiveFontScale * TEXT_LINE_HEIGHT_FACTOR
+
     fun columnCenterX(index: Int, count: Int = 7, width: Float): Float {
         return ((index + 0.5f) / count.coerceAtLeast(1).toFloat()) * width
     }
@@ -238,13 +264,8 @@ object GraphGeometry {
         layout: WidgetLayoutMetrics,
         hasAnyRain: Boolean
     ): Float {
-        val dayRowDp = layout.dayRenderedDp * TEXT_LINE_HEIGHT_FACTOR +
-            WidgetTokens.DAY_PILL_VERTICAL_PAD_DP * 2f
-        val rainRowDp = if (hasAnyRain) {
-            layout.rainBaseDp * layout.effectiveFontScale * TEXT_LINE_HEIGHT_FACTOR
-        } else {
-            0f
-        }
+        val dayRowDp = dayRowHeightDp(layout)
+        val rainRowDp = if (hasAnyRain) rainRowHeightDp(layout) else 0f
         val chromeDp = (layout.cardPadDp * 2f) +
             dayRowDp +
             layout.rowGapDp +
@@ -533,6 +554,179 @@ object ForecastGraphRenderer {
         val textSizePx: Float
     )
 
+    private data class TypefaceKey(val weight: Int, val roundness: Int)
+
+    private val cachedTypefaces = ConcurrentHashMap<TypefaceKey, Typeface>()
+
+    private fun resolveTypeface(
+        context: Context,
+        weight: Int,
+        roundness: Int,
+        fallbackFamily: String,
+        fallbackStyle: Int
+    ): Typeface {
+        val key = TypefaceKey(weight, roundness)
+        cachedTypefaces[key]?.let { return it }
+        val resources = context.applicationContext?.resources ?: context.resources
+        val resolved = runCatching {
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                    val font = Font.Builder(resources, R.font.google_sans_flex)
+                        .setWeight(weight)
+                        .setFontVariationSettings("'wght' $weight, 'ROND' $roundness")
+                        .build()
+                    val family = FontFamily.Builder(font).build()
+                    Typeface.CustomFallbackBuilder(family)
+                        .setSystemFallback("sans-serif")
+                        .build()
+                }
+
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
+                    Typeface.create(resources.getFont(R.font.google_sans_flex), weight, false)
+                }
+
+                else -> null
+            }
+        }.onFailure { error ->
+            Log.w(
+                "ForecastGraphRenderer",
+                "Failed to load google_sans_flex (wght=$weight, ROND=$roundness)",
+                error
+            )
+        }.getOrNull() ?: return Typeface.create(fallbackFamily, fallbackStyle)
+        cachedTypefaces.putIfAbsent(key, resolved)
+        return resolved
+    }
+
+    data class DayLabelBitmap(
+        val bitmap: Bitmap,
+        val widthDp: Float
+    )
+
+    private fun createFlexTextPaint(
+        context: Context,
+        weight: Int,
+        roundness: Int,
+        fallbackFamily: String,
+        fallbackStyle: Int,
+        tabularDigits: Boolean = false
+    ): TextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = resolveTypeface(
+            context = context,
+            weight = weight,
+            roundness = roundness,
+            fallbackFamily = fallbackFamily,
+            fallbackStyle = fallbackStyle
+        )
+        fontVariationSettings = "'wght' $weight, 'ROND' $roundness"
+        if (tabularDigits) fontFeatureSettings = "tnum"
+        textAlign = Paint.Align.CENTER
+    }
+
+    private fun renderCenteredBitmapText(
+        canvas: Canvas,
+        text: String,
+        centerX: Float,
+        heightPx: Float,
+        paint: TextPaint
+    ) {
+        val fm = paint.fontMetrics
+        val baselineY = heightPx * 0.5f - (fm.ascent + fm.descent) * 0.5f
+        canvas.drawText(text, centerX, baselineY, paint)
+    }
+
+    fun renderDayLabelBitmap(
+        text: String,
+        fontDp: Float,
+        heightDp: Float,
+        density: Float,
+        context: Context
+    ): DayLabelBitmap {
+        val paint = createFlexTextPaint(
+            context = context,
+            weight = 700,
+            roundness = 100,
+            fallbackFamily = "sans-serif",
+            fallbackStyle = Typeface.BOLD
+        ).apply {
+            color = Color.WHITE
+            textSize = fontDp
+        }
+        val textWidthDp = (paint.measureText(text) + 2f).coerceAtLeast(fontDp)
+        val (safeW, safeH) = GraphGeometry.constrainedBitmapSize(
+            requestedWidthPx = (textWidthDp * density).toInt(),
+            requestedHeightPx = (heightDp * density).toInt(),
+            layerCount = 1,
+            maxTotalBytes = GraphGeometry.MODERN_DAY_LABEL_MAX_BYTES.toLong(),
+            minWidthPx = 16,
+            minHeightPx = 16
+        )
+        val bitmap = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+        val scale = safeH.toFloat() / heightDp.coerceAtLeast(1f)
+        paint.textSize = fontDp * scale
+        renderCenteredBitmapText(
+            canvas = Canvas(bitmap),
+            text = text,
+            centerX = safeW * 0.5f,
+            heightPx = safeH.toFloat(),
+            paint = paint
+        )
+        return DayLabelBitmap(
+            bitmap = bitmap,
+            widthDp = textWidthDp
+        )
+    }
+
+    fun renderRainRowBitmap(
+        days: List<DailyForecast>,
+        targetWidthPx: Int,
+        targetHeightPx: Int,
+        rowWidthDp: Float,
+        rainFontDp: Float,
+        effectiveFontScale: Float,
+        context: Context
+    ): Bitmap {
+        val (safeW, safeH) = GraphGeometry.constrainedBitmapSize(
+            requestedWidthPx = targetWidthPx,
+            requestedHeightPx = targetHeightPx,
+            layerCount = 1,
+            maxTotalBytes = GraphGeometry.MODERN_RAIN_ROW_MAX_BYTES.toLong(),
+            minWidthPx = 120,
+            minHeightPx = 16
+        )
+        val bitmap = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+        val slice = days.take(7)
+        if (slice.isEmpty()) return bitmap
+
+        val scale = (safeW.toFloat() / rowWidthDp.coerceAtLeast(140f)).coerceAtLeast(0.55f)
+        val safeFontScale = effectiveFontScale.coerceIn(0.85f, GraphGeometry.MAX_BITMAP_FONT_SCALE)
+        val paint = createFlexTextPaint(
+            context = context,
+            weight = 500,
+            roundness = 50,
+            fallbackFamily = "sans-serif-medium",
+            fallbackStyle = Typeface.NORMAL,
+            tabularDigits = true
+        ).apply {
+            color = Color.WHITE
+            textSize = rainFontDp * scale * safeFontScale
+        }
+        val canvas = Canvas(bitmap)
+        slice.forEachIndexed { index, day ->
+            val label = WidgetTokens.rainChanceText(day)
+            if (label.isNotBlank()) {
+                renderCenteredBitmapText(
+                    canvas = canvas,
+                    text = label,
+                    centerX = GraphGeometry.columnCenterX(index, slice.size, safeW.toFloat()),
+                    heightPx = safeH.toFloat(),
+                    paint = paint
+                )
+            }
+        }
+        return bitmap
+    }
+
     fun renderCurveLayers(
         days: List<DailyForecast>,
         unit: TemperatureUnit,
@@ -541,7 +735,8 @@ object ForecastGraphRenderer {
         curveWidthDp: Float,
         effectiveFontScale: Float = 1f,
         isTall: Boolean = false,
-        today: LocalDate = LocalDate.now()
+        today: LocalDate = LocalDate.now(),
+        context: Context
     ): CurveLayers {
         val (safeW, safeH) = GraphGeometry.constrainedBitmapSize(
             requestedWidthPx = targetWidthPx,
@@ -614,12 +809,14 @@ object ForecastGraphRenderer {
         val haloStrokePx = GraphGeometry.LABEL_HALO_STROKE_DP * scale
         val haloHalfPx = haloStrokePx * 0.5f
 
-        val tempTypeface = Typeface.create("sans-serif", Typeface.BOLD)
-        val measurePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = tempTypeface
-            fontFeatureSettings = "tnum"
-            textAlign = Paint.Align.CENTER
-        }
+        val measurePaint = createFlexTextPaint(
+            context = context,
+            weight = 700,
+            roundness = 50,
+            fallbackFamily = "sans-serif",
+            fallbackStyle = Typeface.BOLD,
+            tabularDigits = true
+        )
 
         val labels = buildList(count * 2) {
             for (i in slice.indices) {
@@ -666,14 +863,18 @@ object ForecastGraphRenderer {
             style = Paint.Style.FILL
             xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
         }
-        val haloClearPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = tempTypeface
+        val haloClearPaint = createFlexTextPaint(
+            context = context,
+            weight = 700,
+            roundness = 50,
+            fallbackFamily = "sans-serif",
+            fallbackStyle = Typeface.BOLD,
+            tabularDigits = true
+        ).apply {
             style = Paint.Style.FILL_AND_STROKE
             strokeWidth = haloStrokePx
             strokeJoin = Paint.Join.ROUND
             strokeCap = Paint.Cap.ROUND
-            fontFeatureSettings = "tnum"
-            textAlign = Paint.Align.CENTER
             xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
         }
 
@@ -729,12 +930,16 @@ object ForecastGraphRenderer {
         }
 
         // 4. Draw equal-prominence Bold 100% alpha High & Low digits on onSurfaceLayer
-        val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = tempTypeface
+        val labelPaint = createFlexTextPaint(
+            context = context,
+            weight = 700,
+            roundness = 50,
+            fallbackFamily = "sans-serif",
+            fallbackStyle = Typeface.BOLD,
+            tabularDigits = true
+        ).apply {
             style = Paint.Style.FILL
             color = Color.WHITE
-            fontFeatureSettings = "tnum"
-            textAlign = Paint.Align.CENTER
         }
         for (label in labels) {
             labelPaint.textSize = label.textSizePx
@@ -759,7 +964,8 @@ object ForecastGraphRenderer {
         targetHeightPx: Int,
         labelWidthDp: Float,
         cityFontDp: Float = WidgetTokens.RAIL_CITY_FONT_DP,
-        effectiveFontScale: Float = 1f
+        effectiveFontScale: Float = 1f,
+        context: Context
     ): Bitmap {
         val (safeW, safeH) = GraphGeometry.constrainedBitmapSize(
             requestedWidthPx = targetWidthPx,
@@ -779,11 +985,15 @@ object ForecastGraphRenderer {
             safeW * 0.62f
         )
 
-        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        val textPaint = createFlexTextPaint(
+            context = context,
+            weight = 500,
+            roundness = 100,
+            fallbackFamily = "sans-serif-medium",
+            fallbackStyle = Typeface.NORMAL
+        ).apply {
             color = Color.WHITE
             textSize = textSizePx
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            textAlign = Paint.Align.CENTER
             letterSpacing = -0.01f
         }
 

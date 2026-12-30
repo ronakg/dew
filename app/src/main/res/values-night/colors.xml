@@ -7,4 +7,10 @@
     <!-- High-contrast dark-mode semantic temperature curve hues (warm coral-amber pops on red-tinted dark surfaces) -->
     <color name="widget_high_curve">#FFFFA372</color>
     <color name="widget_low_curve">#FF7CC4FA</color>
+
+    <!-- API 26-30 M3 dark role fallbacks (used by widget previewLayout) -->
+    <color name="widget_primary">#FFABC7FF</color>
+    <color name="widget_on_primary">#FF0B305F</color>
+    <color name="widget_on_surface">#FFE2E2E9</color>
+    <color name="widget_on_surface_variant">#FFC4C6D0</color>
 </resources>

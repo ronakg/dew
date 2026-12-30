@@ -83,7 +83,7 @@ class WeatherModelsAndStalenessTest {
         val summary = snapshot.accessibilitySummary(TemperatureUnit.FAHRENHEIT, today)
 
         assertTrue(summary.contains("San Francisco, CA"))
-        assertTrue(summary.contains("Today: Clear sky, high 58°F, low 46°F, 10% rain"))
+        assertTrue(summary.contains("Today: Clear sky, high 64°F, low 46°F, 10% rain"))
         assertTrue(summary.contains("80% rain"))
     }
 

@@ -7,4 +7,10 @@
     <!-- High-contrast light-mode semantic temperature curve hues -->
     <color name="widget_high_curve">#FFC63A32</color>
     <color name="widget_low_curve">#FF1565C0</color>
+
+    <!-- API 26-30 M3 light role fallbacks (used by widget previewLayout) -->
+    <color name="widget_primary">#FF415E91</color>
+    <color name="widget_on_primary">#FFFFFFFF</color>
+    <color name="widget_on_surface">#FF191C22</color>
+    <color name="widget_on_surface_variant">#FF44474E</color>
 </resources>

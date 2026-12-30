@@ -139,13 +139,13 @@ data class WeatherSnapshot(
         fun previewSample(today: LocalDate = LocalDate.now()): WeatherSnapshot {
             fun fToC(f: Double): Double = (f - 32.0) * 5.0 / 9.0
             val template = listOf(
-                Triple(0, 58.0 to 46.0, 10),
-                Triple(3, 61.0 to 48.0, 20),
-                Triple(61, 55.0 to 44.0, 65),
-                Triple(63, 52.0 to 42.0, 80),
-                Triple(51, 57.0 to 45.0, 35),
-                Triple(0, 63.0 to 49.0, 10),
-                Triple(0, 66.0 to 51.0, 5)
+                Triple(0, 64.0 to 46.0, 10),
+                Triple(3, 69.0 to 50.0, 20),
+                Triple(61, 58.0 to 44.0, 65),
+                Triple(63, 51.0 to 39.0, 80),
+                Triple(51, 60.0 to 45.0, 35),
+                Triple(0, 72.0 to 52.0, 10),
+                Triple(0, 75.0 to 55.0, 5)
             )
             return WeatherSnapshot(
                 locationLabel = "San Francisco, CA",

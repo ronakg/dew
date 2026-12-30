@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
@@ -44,6 +45,8 @@ import com.dew.widgets.data.RefreshInterval
 import com.dew.widgets.data.TemperatureUnit
 import com.dew.widgets.data.WeatherSnapshot
 import com.dew.widgets.data.WmoWeatherCode
+import com.dew.widgets.ui.theme.GoogleSansFlexNumeralsFamily
+import com.dew.widgets.ui.theme.GoogleSansFlexRoundedFamily
 import com.dew.widgets.widgets.ForecastGraphRenderer
 import com.dew.widgets.widgets.WidgetTokens
 import java.time.LocalDate
@@ -64,6 +67,7 @@ fun WidgetPreviewCard(
     onClickLabel: String? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
     val density = LocalDensity.current
     val today = LocalDate.now()
     val days = remember(snapshot, today) { snapshot.activeDays(today) }
@@ -161,7 +165,8 @@ fun WidgetPreviewCard(
                             targetHeightPx = heightPx,
                             labelWidthDp = labelWidthDp,
                             cityFontDp = layout.railCityFontDp,
-                            effectiveFontScale = layout.effectiveFontScale
+                            effectiveFontScale = layout.effectiveFontScale,
+                            context = context
                         ).asImageBitmap()
                     }
                     Image(
@@ -223,6 +228,7 @@ fun WidgetPreviewCard(
                                     text = day.dayPillLabel(today, compactToday = true),
                                     maxLines = 1,
                                     style = TextStyle(
+                                        fontFamily = GoogleSansFlexRoundedFamily,
                                         color = if (isToday) colorScheme.onPrimary else colorScheme.onSurface,
                                         fontSize = layout.dayFontSp.sp,
                                         fontWeight = FontWeight.Bold,
@@ -268,6 +274,7 @@ fun WidgetPreviewCard(
                                 maxLines = 1,
                                 modifier = Modifier.weight(1f),
                                 style = TextStyle(
+                                    fontFamily = GoogleSansFlexNumeralsFamily,
                                     color = colorScheme.onSurfaceVariant,
                                     fontSize = layout.rainFontSp.sp,
                                     fontWeight = FontWeight.Medium,
@@ -308,7 +315,8 @@ fun WidgetPreviewCard(
                             curveWidthDp = curveWidthDp,
                             effectiveFontScale = layout.effectiveFontScale,
                             isTall = layout.isTall,
-                            today = today
+                            today = today,
+                            context = context
                         )
                     }
                     val onSurfaceImage = remember(layers) { layers.onSurfaceLayer.asImageBitmap() }

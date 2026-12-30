@@ -1,6 +1,7 @@
 package com.dew.widgets.widgets
 
 import android.content.Context
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -163,6 +164,7 @@ private fun WidgetLeftRail(
     density: Float,
     openWeatherAction: Action
 ) {
+    val context = LocalContext.current
     val staleSuffix = staleAge?.let { " · $it" }.orEmpty()
     val railLabelWidthDp = layout.railWidthDp - WidgetTokens.RAIL_LABEL_HORIZONTAL_PAD_DP * 2f
     val railLabelHeightDp = GraphGeometry.estimateRailLabelHeightDp(widgetHeightDp, layout.cardPadDp.toFloat())
@@ -185,7 +187,8 @@ private fun WidgetLeftRail(
             targetHeightPx = labelHeightPx,
             labelWidthDp = railLabelWidthDp,
             cityFontDp = layout.railCityFontDp,
-            effectiveFontScale = layout.effectiveFontScale
+            effectiveFontScale = layout.effectiveFontScale,
+            context = context
         )
     }
 
@@ -282,6 +285,7 @@ private fun PopulatedForecastPane(
     today: LocalDate,
     openWeatherAction: Action
 ) {
+    val context = LocalContext.current
     val hasAnyRain = remember(days) { WidgetTokens.hasVisibleRain(days) }
     val curveWidthDp = (
         widgetSize.width.value - layout.cardPadDp * 2f - layout.railWidthDp - layout.railGapDp
@@ -312,7 +316,8 @@ private fun PopulatedForecastPane(
             curveWidthDp = curveWidthDp,
             effectiveFontScale = layout.effectiveFontScale,
             isTall = layout.isTall,
-            today = today
+            today = today,
+            context = context
         )
     }
 
@@ -326,13 +331,17 @@ private fun PopulatedForecastPane(
             .semantics { contentDescription = forecastSummary }
             .clickable(openWeatherAction)
     ) {
-        // Row 1: 7-Column 3-Letter Day Labels (Today pill applies background before padding)
+        // Row 1: 7-Column 3-Letter Day Labels (Google Sans Flex rounded bitmaps on API 29+,
+        // Glance Text fallback on API 26-28 to preserve legacy Binder budgets)
+        val useRoundedBitmaps = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val dayLabelHeightDp = GraphGeometry.dayLabelHeightDp(layout)
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             days.forEach { day ->
                 val isToday = day.isToday(today)
+                val labelText = day.dayPillLabel(today, compactToday = true)
                 Box(
                     modifier = GlanceModifier.defaultWeight(),
                     contentAlignment = Alignment.Center
@@ -352,20 +361,42 @@ private fun PopulatedForecastPane(
                         GlanceModifier.padding(vertical = WidgetTokens.DAY_PILL_VERTICAL_PAD_DP.dp)
                     }
                     Box(modifier = pillModifier, contentAlignment = Alignment.Center) {
-                        Text(
-                            text = day.dayPillLabel(today, compactToday = true),
-                            maxLines = 1,
-                            style = TextStyle(
-                                color = if (isToday) {
-                                    GlanceTheme.colors.onPrimary
-                                } else {
-                                    GlanceTheme.colors.onSurface
-                                },
-                                fontSize = layout.dayFontSp.sp,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center
+                        val contentColor = if (isToday) {
+                            GlanceTheme.colors.onPrimary
+                        } else {
+                            GlanceTheme.colors.onSurface
+                        }
+                        if (useRoundedBitmaps) {
+                            val dayBitmap = remember(labelText, layout.dayRenderedDp, dayLabelHeightDp, density) {
+                                ForecastGraphRenderer.renderDayLabelBitmap(
+                                    text = labelText,
+                                    fontDp = layout.dayRenderedDp,
+                                    heightDp = dayLabelHeightDp,
+                                    density = density,
+                                    context = context
+                                )
+                            }
+                            Image(
+                                provider = ImageProvider(dayBitmap.bitmap),
+                                contentDescription = null,
+                                colorFilter = ColorFilter.tint(contentColor),
+                                contentScale = ContentScale.Fit,
+                                modifier = GlanceModifier
+                                    .width(dayBitmap.widthDp.dp)
+                                    .height(dayLabelHeightDp.dp)
                             )
-                        )
+                        } else {
+                            Text(
+                                text = labelText,
+                                maxLines = 1,
+                                style = TextStyle(
+                                    color = contentColor,
+                                    fontSize = layout.dayFontSp.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -395,22 +426,54 @@ private fun PopulatedForecastPane(
 
         // Row 2B: Subdued full-opacity rain % row (omitted entirely on dry weeks)
         if (hasAnyRain) {
-            Row(
-                modifier = GlanceModifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                days.forEach { day ->
-                    Text(
-                        text = WidgetTokens.rainChanceText(day),
-                        maxLines = 1,
-                        modifier = GlanceModifier.defaultWeight(),
-                        style = TextStyle(
-                            color = GlanceTheme.colors.onSurfaceVariant,
-                            fontSize = layout.rainFontSp.sp,
-                            fontWeight = FontWeight.Medium,
-                            textAlign = TextAlign.Center
-                        )
+            if (useRoundedBitmaps) {
+                val rainRowHeightDp = GraphGeometry.rainRowHeightDp(layout)
+                val rainRowBitmap = remember(
+                    days,
+                    curveWidthPx,
+                    rainRowHeightDp,
+                    curveWidthDp,
+                    layout.rainBaseDp,
+                    layout.effectiveFontScale,
+                    density
+                ) {
+                    ForecastGraphRenderer.renderRainRowBitmap(
+                        days = days,
+                        targetWidthPx = curveWidthPx,
+                        targetHeightPx = (rainRowHeightDp * density).roundToInt(),
+                        rowWidthDp = curveWidthDp,
+                        rainFontDp = layout.rainBaseDp,
+                        effectiveFontScale = layout.effectiveFontScale,
+                        context = context
                     )
+                }
+                Image(
+                    provider = ImageProvider(rainRowBitmap),
+                    contentDescription = null,
+                    colorFilter = ColorFilter.tint(GlanceTheme.colors.onSurfaceVariant),
+                    contentScale = ContentScale.FillBounds,
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .height(rainRowHeightDp.dp)
+                )
+            } else {
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    days.forEach { day ->
+                        Text(
+                            text = WidgetTokens.rainChanceText(day),
+                            maxLines = 1,
+                            modifier = GlanceModifier.defaultWeight(),
+                            style = TextStyle(
+                                color = GlanceTheme.colors.onSurfaceVariant,
+                                fontSize = layout.rainFontSp.sp,
+                                fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.Center
+                            )
+                        )
+                    }
                 }
             }
         }
