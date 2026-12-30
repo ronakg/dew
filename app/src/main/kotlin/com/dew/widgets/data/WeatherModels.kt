@@ -1,10 +1,13 @@
 package com.dew.widgets.data
 
+import android.text.format.DateFormat
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
 @Serializable
@@ -69,13 +72,22 @@ data class DailyForecast(
 ) {
     fun parsedDate(): LocalDate? = runCatching { LocalDate.parse(dateIso) }.getOrNull()
 
-    fun dayPillLabel(today: LocalDate = LocalDate.now(), compactToday: Boolean = false): String {
+    fun dayPillLabel(
+        today: LocalDate = LocalDate.now(),
+        compactToday: Boolean = false,
+        locale: Locale = Locale.getDefault()
+    ): String {
         val date = parsedDate() ?: return dateIso
         return if (date == today && !compactToday) {
             "Today"
         } else {
-            date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.US)
+            date.dayOfWeek.getDisplayName(TextStyle.SHORT, locale)
         }
+    }
+
+    fun shortMonthDayLabel(locale: Locale = Locale.getDefault()): String {
+        val date = parsedDate() ?: return ""
+        return date.format(cachedMonthDayFormatter(locale))
     }
 
     fun isToday(today: LocalDate = LocalDate.now()): Boolean = parsedDate() == today
@@ -123,16 +135,21 @@ data class WeatherSnapshot(
         return (if (upcoming.isNotEmpty()) upcoming else daily).take(7)
     }
 
-    fun accessibilitySummary(unit: TemperatureUnit, today: LocalDate = LocalDate.now()): String {
-        val days = activeDays(today)
+    fun accessibilitySummary(
+        unit: TemperatureUnit,
+        today: LocalDate = LocalDate.now(),
+        dayCount: Int = 7,
+        locale: Locale = Locale.getDefault()
+    ): String {
+        val days = activeDays(today).take(dayCount.coerceAtLeast(1))
         if (days.isEmpty()) return "No forecast available for $locationLabel"
         val daySummaries = days.joinToString(separator = ". ") { day ->
             val condition = WmoWeatherCode.resolve(day.weatherCode).label
             val high = unit.format(day.highCelsius)
             val low = unit.format(day.lowCelsius)
-            "${day.dayPillLabel(today)}: $condition, high $high${unit.symbol}, low $low${unit.symbol}, ${day.precipitationProbability}% rain"
+            "${day.dayPillLabel(today, locale = locale)}: $condition, high $high${unit.symbol}, low $low${unit.symbol}, ${day.precipitationProbability}% rain"
         }
-        return "7-day weather forecast for $locationLabel. $daySummaries"
+        return "${days.size}-day weather forecast for $locationLabel. $daySummaries"
     }
 
     companion object {
@@ -195,6 +212,19 @@ internal data class OpenMeteoGeocodingResultDto(
     val admin1: String? = null,
     @SerialName("country_code") val countryCode: String? = null
 )
+
+private val cachedMonthDayFormatters = ConcurrentHashMap<Locale, DateTimeFormatter>()
+
+private fun cachedMonthDayFormatter(locale: Locale): DateTimeFormatter {
+    return cachedMonthDayFormatters.computeIfAbsent(locale) { loc ->
+        val pattern = runCatching { DateFormat.getBestDateTimePattern(loc, "MMMd") }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: "MMM d"
+        runCatching { DateTimeFormatter.ofPattern(pattern, loc) }
+            .getOrElse { DateTimeFormatter.ofPattern("MMM d", loc) }
+    }
+}
 
 private val US_STATE_ABBREVIATIONS = mapOf(
     "alabama" to "AL", "alaska" to "AK", "arizona" to "AZ", "arkansas" to "AR",

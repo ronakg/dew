@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:layoutDirection="ltr"
+    tools:ignore="SpUsage">
 
     <ImageView
         android:layout_width="match_parent"
@@ -112,7 +115,9 @@
                         android:layout_gravity="center"
                         android:background="@drawable/bg_pill"
                         android:backgroundTint="@color/widget_primary"
+                        android:ellipsize="end"
                         android:maxLines="1"
+                        android:singleLine="true"
                         android:paddingStart="6dp"
                         android:paddingTop="1dp"
                         android:paddingEnd="6dp"
@@ -120,7 +125,7 @@
                         android:text="Mon"
                         android:textAlignment="center"
                         android:textColor="@color/widget_on_primary"
-                        android:textSize="13sp"
+                        android:textSize="13dp"
                         android:textStyle="bold" />
                 </FrameLayout>
 
@@ -128,78 +133,90 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
                     android:maxLines="1"
+                    android:singleLine="true"
                     android:paddingTop="1dp"
                     android:paddingBottom="1dp"
                     android:text="Tue"
                     android:textAlignment="center"
                     android:textColor="@color/widget_on_surface"
-                    android:textSize="13sp"
+                    android:textSize="13dp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
                     android:maxLines="1"
+                    android:singleLine="true"
                     android:paddingTop="1dp"
                     android:paddingBottom="1dp"
                     android:text="Wed"
                     android:textAlignment="center"
                     android:textColor="@color/widget_on_surface"
-                    android:textSize="13sp"
+                    android:textSize="13dp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
                     android:maxLines="1"
+                    android:singleLine="true"
                     android:paddingTop="1dp"
                     android:paddingBottom="1dp"
                     android:text="Thu"
                     android:textAlignment="center"
                     android:textColor="@color/widget_on_surface"
-                    android:textSize="13sp"
+                    android:textSize="13dp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
                     android:maxLines="1"
+                    android:singleLine="true"
                     android:paddingTop="1dp"
                     android:paddingBottom="1dp"
                     android:text="Fri"
                     android:textAlignment="center"
                     android:textColor="@color/widget_on_surface"
-                    android:textSize="13sp"
+                    android:textSize="13dp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
                     android:maxLines="1"
+                    android:singleLine="true"
                     android:paddingTop="1dp"
                     android:paddingBottom="1dp"
                     android:text="Sat"
                     android:textAlignment="center"
                     android:textColor="@color/widget_on_surface"
-                    android:textSize="13sp"
+                    android:textSize="13dp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
                     android:maxLines="1"
+                    android:singleLine="true"
                     android:paddingTop="1dp"
                     android:paddingBottom="1dp"
                     android:text="Sun"
                     android:textAlignment="center"
                     android:textColor="@color/widget_on_surface"
-                    android:textSize="13sp"
+                    android:textSize="13dp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -315,71 +332,85 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
                     android:maxLines="1"
+                    android:singleLine="true"
                     android:text="10%"
                     android:textAlignment="center"
                     android:textColor="@color/widget_on_surface_variant"
-                    android:textSize="11sp" />
+                    android:textSize="11dp" />
 
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
                     android:maxLines="1"
+                    android:singleLine="true"
                     android:text="20%"
                     android:textAlignment="center"
                     android:textColor="@color/widget_on_surface_variant"
-                    android:textSize="11sp" />
+                    android:textSize="11dp" />
 
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
                     android:maxLines="1"
+                    android:singleLine="true"
                     android:text="65%"
                     android:textAlignment="center"
                     android:textColor="@color/widget_on_surface_variant"
-                    android:textSize="11sp" />
+                    android:textSize="11dp" />
 
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
                     android:maxLines="1"
+                    android:singleLine="true"
                     android:text="80%"
                     android:textAlignment="center"
                     android:textColor="@color/widget_on_surface_variant"
-                    android:textSize="11sp" />
+                    android:textSize="11dp" />
 
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
                     android:maxLines="1"
+                    android:singleLine="true"
                     android:text="35%"
                     android:textAlignment="center"
                     android:textColor="@color/widget_on_surface_variant"
-                    android:textSize="11sp" />
+                    android:textSize="11dp" />
 
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
                     android:maxLines="1"
+                    android:singleLine="true"
                     android:text="10%"
                     android:textAlignment="center"
                     android:textColor="@color/widget_on_surface_variant"
-                    android:textSize="11sp" />
+                    android:textSize="11dp" />
 
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
                     android:maxLines="1"
+                    android:singleLine="true"
                     android:text=" "
                     android:textAlignment="center"
                     android:textColor="@color/widget_on_surface_variant"
-                    android:textSize="11sp" />
+                    android:textSize="11dp" />
             </LinearLayout>
 
             <!-- Row 3: Live-tinted 3-layer monotone temperature curves + anchored labels -->

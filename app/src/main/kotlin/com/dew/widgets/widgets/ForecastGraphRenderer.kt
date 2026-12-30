@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.graphics.fonts.FontFamily
@@ -26,52 +27,147 @@ import kotlin.math.sign
 import kotlin.math.sqrt
 
 /**
+ * Rain visualization tier resolved deterministically from widget dimensions, font scale,
+ * API level, and active forecast precipitation probabilities.
+ */
+enum class RainDisplayMode {
+    NONE,
+    TEXT,
+    BAR_GRAPH
+}
+
+/**
  * Resolved responsive layout metrics shared 1:1 between Glance (`SevenDayWeatherWidget`),
- * Compose (`WidgetPreviewCard`), and `GraphGeometry.estimateCurveHeightDp`.
+ * Compose (`WidgetPreviewCard`), and bitmap geometry calculations.
  */
 data class WidgetLayoutMetrics(
     val isTall: Boolean,
+    val isSpacious: Boolean,
+    val useTopBar: Boolean,
+    val showDates: Boolean,
+    val dayCount: Int,
+    val rainMode: RainDisplayMode,
     val cardPadDp: Int,
+    val topBarHeightDp: Int,
+    val topBarGapDp: Int,
     val railWidthDp: Int,
     val railGapDp: Int,
+    val railRefreshHeightDp: Int,
+    val railPinSlotHeightDp: Int,
+    val railRefreshIconDp: Int,
+    val railPinIconDp: Int,
+    val railLabelHeightDp: Float,
+    val paneWidthDp: Float,
+    val curveHeightDp: Float,
     val rowGapDp: Int,
     val iconRainGapDp: Int,
     val curveTopGapDp: Int,
     val weatherIconDp: Int,
     val dayPillHorizPadDp: Int,
     val dayRenderedDp: Float,
-    val dayFontSp: Float,
-    val rainBaseDp: Float,
-    val rainFontSp: Float,
+    val dayRowHeightDp: Float,
+    val dateRenderedDp: Float,
+    val dateRowHeightDp: Float,
+    val rainRenderedDp: Float,
+    val rainRowHeightDp: Float,
+    val rainGraphHeightDp: Float,
     val railCityFontDp: Float,
+    val topBarCityFontDp: Float,
+    val statusFontSp: Float,
+    val safeFontScale: Float,
     val effectiveFontScale: Float
 ) {
     val paneBottomPadDp: Int
-        get() = cardPadDp - WidgetTokens.PANE_BOTTOM_OFFSET_DP
+        get() = WidgetTokens.paneBottomPadDp(useTopBar = useTopBar, cardPadDp = cardPadDp)
+
+    val dayLabelHeightDp: Float
+        get() = dayRenderedDp * GraphGeometry.TEXT_LINE_HEIGHT_FACTOR
+
+    val dayFontSp: Float
+        get() = dayRenderedDp / safeFontScale
+
+    val dateFontSp: Float
+        get() = dateRenderedDp / safeFontScale
+
+    val rainFontSp: Float
+        get() = rainRenderedDp / safeFontScale
+
+    val topBarCityFontSp: Float
+        get() = topBarCityFontDp / safeFontScale
+
+    val railLabelWidthDp: Float
+        get() = if (useTopBar) {
+            0f
+        } else {
+            (railWidthDp - WidgetTokens.RAIL_LABEL_HORIZONTAL_PAD_DP * 2f).coerceAtLeast(16f)
+        }
+
+    val topBarLabelWidthDp: Float
+        get() = if (!useTopBar) {
+            0f
+        } else {
+            (paneWidthDp -
+                WidgetTokens.TOP_BAR_HORIZ_PAD_DP * 2f -
+                WidgetTokens.TOP_BAR_PIN_SLOT_WIDTH_DP -
+                WidgetTokens.TOP_BAR_REFRESH_SLOT_WIDTH_DP -
+                WidgetTokens.TOP_BAR_ITEM_GAP_DP * 2f).coerceAtLeast(48f)
+        }
 }
 
 /**
+ * Unified per-size-bucket bitmap byte ceilings keeping total RemoteViews IPC strictly within
+ * platform Binder/ashmem budgets across 1..6 size buckets (phones, tablets, foldables).
+ */
+data class BitmapBudget(
+    val curveMaxBytes: Long,
+    val locationLabelMaxBytes: Long,
+    val dayLabelMaxBytes: Long,
+    val dateRowMaxBytes: Long,
+    val rainRowMaxBytes: Long,
+    val rainGraphMaxBytes: Long
+)
+
+/**
  * Single source of truth for widget layout dimensions, concentric radii, typography sizes,
- * compact breakpoints, and rain-display rules shared across Glance and Compose.
+ * responsive breakpoints, and rain-display rules shared across Glance and Compose.
  */
 object WidgetTokens {
     const val CARD_CORNER_DP = 28
     const val RAIL_CORNER_DP = 16
     const val CARD_PADDING_DP = 12
     const val COMPACT_PADDING_DP = 8
+    const val SPACIOUS_PADDING_DP = 14
     const val PANE_BOTTOM_OFFSET_DP = 6
+
     const val RAIL_WIDTH_DP = 32
+    const val COMPACT_RAIL_WIDTH_DP = 30
     const val TALL_RAIL_WIDTH_DP = 36
+    const val SPACIOUS_RAIL_WIDTH_DP = 40
     const val RAIL_GAP_DP = 8
     const val COMPACT_RAIL_GAP_DP = 6
+    const val SPACIOUS_RAIL_GAP_DP = 10
     const val RAIL_REFRESH_HEIGHT_DP = 40
+    const val COMPACT_RAIL_REFRESH_HEIGHT_DP = 30
     const val RAIL_PIN_SLOT_HEIGHT_DP = 22
+    const val COMPACT_RAIL_PIN_SLOT_HEIGHT_DP = 18
     const val RAIL_VERTICAL_PAD_DP = 4
     const val RAIL_LABEL_HORIZONTAL_PAD_DP = 4
+
+    const val TOP_BAR_HEIGHT_DP = 30
+    const val SPACIOUS_TOP_BAR_HEIGHT_DP = 34
+    const val TOP_BAR_GAP_DP = 8
+    const val SPACIOUS_TOP_BAR_GAP_DP = 10
+    const val TOP_BAR_HORIZ_PAD_DP = 10
+    const val TOP_BAR_PIN_SLOT_WIDTH_DP = 20
+    const val TOP_BAR_REFRESH_SLOT_WIDTH_DP = 32
+    const val TOP_BAR_ITEM_GAP_DP = 4
+
     const val DAY_PILL_HORIZ_PAD_DP = 5
     const val TALL_DAY_PILL_HORIZ_PAD_DP = 7
+    const val SPACIOUS_DAY_PILL_HORIZ_PAD_DP = 8
     const val COMPACT_DAY_PILL_HORIZ_PAD_DP = 2
     const val DAY_PILL_VERTICAL_PAD_DP = 1
+
     const val ROW_GAP_DP = 7
     const val TALL_ROW_GAP_DP = 10
     const val COMPACT_ROW_GAP_DP = 2
@@ -79,98 +175,281 @@ object WidgetTokens {
     const val TALL_ICON_RAIN_GAP_DP = 6
     const val CURVE_TOP_GAP_DP = 3
     const val TALL_CURVE_TOP_GAP_DP = 4
+    const val SPACIOUS_CURVE_TOP_GAP_DP = 6
 
     const val REFRESH_ICON_DP = 16
+    const val COMPACT_REFRESH_ICON_DP = 14
     const val PIN_ICON_DP = 13
+    const val COMPACT_PIN_ICON_DP = 12
     const val WEATHER_ICON_DP = 20
     const val TALL_WEATHER_ICON_DP = 24
+    const val SPACIOUS_WEATHER_ICON_DP = 28
     const val COMPACT_WEATHER_ICON_DP = 18
 
     const val COMPACT_HEIGHT_BREAKPOINT_DP = 155f
     const val TALL_HEIGHT_BREAKPOINT_DP = 195f
+    const val TOP_BAR_HEIGHT_BREAKPOINT_DP = 240f
+    const val SPACIOUS_HEIGHT_BREAKPOINT_DP = 280f
+    const val RAIN_GRAPH_HEIGHT_BREAKPOINT_DP = 310f
     const val COMPACT_WIDTH_BREAKPOINT_DP = 315f
-    const val COMPACT_FONT_SCALE_BREAKPOINT = 1.15f
+    const val SPACIOUS_WIDTH_BREAKPOINT_DP = 460f
+    const val STANDARD_FONT_SCALE_HEIGHT_DP = 175f
 
     const val PREVIEW_CARD_HEIGHT_DP = 204
-    const val CURVE_MIN_HEIGHT_DP = 56f
+    const val CURVE_MIN_HEIGHT_DP = 36f
+    const val CURVE_FLOOR_WITH_RAIN_TEXT_DP = 72f
+    const val CURVE_FLOOR_WITH_RAIN_GRAPH_DP = 92f
+    const val RAIN_GRAPH_HEIGHT_DP = 50f
+    const val SPACIOUS_RAIN_GRAPH_HEIGHT_DP = 56f
     const val RAIN_DISPLAY_THRESHOLD_PCT = 10
 
     const val DAY_FONT_DP = 13f
     const val TALL_DAY_FONT_DP = 14f
+    const val SPACIOUS_DAY_FONT_DP = 14.5f
     const val DAY_COMPACT_FONT_DP = 11.5f
+    const val DATE_FONT_DP = 10.5f
+    const val SPACIOUS_DATE_FONT_DP = 11f
     const val RAIN_FONT_DP = 11f
     const val TALL_RAIN_FONT_DP = 12f
-    const val STATUS_FONT_SP = 12
+    const val STATUS_FONT_SP = 12f
     const val RAIL_CITY_FONT_DP = 11.5f
     const val TALL_RAIL_CITY_FONT_DP = 12.5f
+    const val SPACIOUS_RAIL_CITY_FONT_DP = 13f
+    const val TOP_BAR_CITY_FONT_DP = 12.5f
+    const val SPACIOUS_TOP_BAR_CITY_FONT_DP = 13.5f
 
-    fun resolveLayout(widthDp: Float, heightDp: Float, fontScale: Float): WidgetLayoutMetrics {
+    fun paneBottomPadDp(useTopBar: Boolean, cardPadDp: Int): Int =
+        if (useTopBar) cardPadDp else (cardPadDp - PANE_BOTTOM_OFFSET_DP).coerceAtLeast(2)
+
+    fun resolveLayout(
+        widthDp: Float,
+        heightDp: Float,
+        fontScale: Float,
+        days: List<DailyForecast> = emptyList(),
+        sdkInt: Int = Build.VERSION.SDK_INT
+    ): WidgetLayoutMetrics {
         val safeFontScale = fontScale.coerceAtLeast(0.85f)
-        val effectiveFontScale = safeFontScale.coerceAtMost(GraphGeometry.MAX_BITMAP_FONT_SCALE)
-        val spAdjustment = effectiveFontScale / safeFontScale
+        val maxFontScale = when {
+            heightDp >= TOP_BAR_HEIGHT_BREAKPOINT_DP -> GraphGeometry.MAX_BITMAP_FONT_SCALE
+            heightDp >= STANDARD_FONT_SCALE_HEIGHT_DP -> 1.35f
+            else -> 1.25f
+        }
+        val effectiveFontScale = safeFontScale.coerceAtMost(maxFontScale)
 
-        val isCompactHeight = heightDp < COMPACT_HEIGHT_BREAKPOINT_DP ||
-            safeFontScale > COMPACT_FONT_SCALE_BREAKPOINT
+        val isCompactHeight = heightDp < COMPACT_HEIGHT_BREAKPOINT_DP
         val isCompactWidth = widthDp < COMPACT_WIDTH_BREAKPOINT_DP
-        val isTall = !isCompactHeight && !isCompactWidth && heightDp >= TALL_HEIGHT_BREAKPOINT_DP
+        val useTopBar = heightDp >= TOP_BAR_HEIGHT_BREAKPOINT_DP
+        val isSpacious = !isCompactHeight &&
+            (heightDp >= SPACIOUS_HEIGHT_BREAKPOINT_DP ||
+                (widthDp >= SPACIOUS_WIDTH_BREAKPOINT_DP && heightDp >= 185f))
+        val isTall = !isCompactHeight &&
+            !isCompactWidth &&
+            (heightDp >= TALL_HEIGHT_BREAKPOINT_DP || widthDp >= SPACIOUS_WIDTH_BREAKPOINT_DP)
 
-        val cardPadDp = if (isCompactHeight || isCompactWidth) COMPACT_PADDING_DP else CARD_PADDING_DP
-        val railWidthDp = if (isTall) TALL_RAIL_WIDTH_DP else RAIL_WIDTH_DP
-        val railGapDp = if (isCompactWidth) COMPACT_RAIL_GAP_DP else RAIL_GAP_DP
-        val rowGapDp = when {
-            isTall -> TALL_ROW_GAP_DP
-            isCompactHeight -> COMPACT_ROW_GAP_DP
-            else -> ROW_GAP_DP
+        val cardPadDp = when {
+            isCompactHeight || isCompactWidth -> COMPACT_PADDING_DP
+            isSpacious -> SPACIOUS_PADDING_DP
+            else -> CARD_PADDING_DP
         }
-        val iconRainGapDp = when {
-            isTall -> TALL_ICON_RAIN_GAP_DP
-            isCompactHeight -> 0
-            else -> ICON_RAIN_GAP_DP
+        val topBarHeightDp = if (useTopBar) {
+            if (isSpacious) SPACIOUS_TOP_BAR_HEIGHT_DP else TOP_BAR_HEIGHT_DP
+        } else {
+            0
         }
+        val topBarGapDp = if (useTopBar) {
+            if (isSpacious) SPACIOUS_TOP_BAR_GAP_DP else TOP_BAR_GAP_DP
+        } else {
+            0
+        }
+
+        val railWidthDp = if (useTopBar) {
+            0
+        } else {
+            when {
+                isSpacious -> SPACIOUS_RAIL_WIDTH_DP
+                isTall -> TALL_RAIL_WIDTH_DP
+                widthDp < 260f -> COMPACT_RAIL_WIDTH_DP
+                else -> RAIL_WIDTH_DP
+            }
+        }
+        val railGapDp = if (useTopBar) {
+            0
+        } else {
+            when {
+                isCompactWidth -> COMPACT_RAIL_GAP_DP
+                isSpacious -> SPACIOUS_RAIL_GAP_DP
+                else -> RAIL_GAP_DP
+            }
+        }
+        val railRefreshHeightDp = if (isCompactHeight) COMPACT_RAIL_REFRESH_HEIGHT_DP else RAIL_REFRESH_HEIGHT_DP
+        val railPinSlotHeightDp = if (isCompactHeight) COMPACT_RAIL_PIN_SLOT_HEIGHT_DP else RAIL_PIN_SLOT_HEIGHT_DP
+        val railRefreshIconDp = if (isCompactHeight) COMPACT_REFRESH_ICON_DP else REFRESH_ICON_DP
+        val railPinIconDp = if (isCompactHeight) COMPACT_PIN_ICON_DP else PIN_ICON_DP
+
+        val paneWidthDp = (widthDp - cardPadDp * 2f - railWidthDp - railGapDp).coerceAtLeast(150f)
+
+        val minColWidthFor7 = 32.5f + (effectiveFontScale - 1.0f).coerceAtLeast(0f) * 14f
+        val dayCount = if (paneWidthDp / 7f < minColWidthFor7) 5 else 7
+        val colWidthDp = (paneWidthDp / dayCount.toFloat()).coerceAtLeast(16f)
+
         val desiredDayDp = when {
+            isSpacious -> SPACIOUS_DAY_FONT_DP
             isTall -> TALL_DAY_FONT_DP
             isCompactWidth || isCompactHeight -> DAY_COMPACT_FONT_DP
             else -> DAY_FONT_DP
         }
-        val weatherIconDp = when {
-            isTall -> TALL_WEATHER_ICON_DP
-            isCompactHeight -> COMPACT_WEATHER_ICON_DP
-            else -> WEATHER_ICON_DP
+        val maxPillPad = when {
+            isSpacious -> SPACIOUS_DAY_PILL_HORIZ_PAD_DP
+            isTall -> TALL_DAY_PILL_HORIZ_PAD_DP
+            else -> DAY_PILL_HORIZ_PAD_DP
         }
-        val rainBaseDp = if (isTall) TALL_RAIN_FONT_DP else RAIN_FONT_DP
-        val railCityFontDp = if (isTall) TALL_RAIL_CITY_FONT_DP else RAIL_CITY_FONT_DP
-
-        // Derive Today pill horizontal padding from column slack so wide widgets get sleek 7dp pills
-        // without ever shrinking day headings below their target size or clipping "Wed"
-        val colWidthDp = ((widthDp - cardPadDp * 2f - railWidthDp - railGapDp) / 7f).coerceAtLeast(16f)
-        val maxPillPad = if (isTall) TALL_DAY_PILL_HORIZ_PAD_DP else DAY_PILL_HORIZ_PAD_DP
-        val dayPillHorizPadDp = if (isCompactWidth) {
+        val dayPillHorizPadDp = if (isCompactWidth && dayCount == 7) {
             COMPACT_DAY_PILL_HORIZ_PAD_DP
         } else {
             ((colWidthDp - desiredDayDp * effectiveFontScale * 2.2f) * 0.5f)
                 .toInt()
                 .coerceIn(COMPACT_DAY_PILL_HORIZ_PAD_DP, maxPillPad)
         }
-        val maxDayRenderedDp = ((colWidthDp - dayPillHorizPadDp * 2f) / 2.2f).coerceAtLeast(8f)
+        val maxDayRenderedDp = ((colWidthDp - dayPillHorizPadDp * 2f) / 2.2f).coerceAtLeast(8.5f)
         val dayRenderedDp = min(desiredDayDp * effectiveFontScale, maxDayRenderedDp)
+        val dayLabelHeightDp = dayRenderedDp * GraphGeometry.TEXT_LINE_HEIGHT_FACTOR
+        val dayRowHeightDp = dayLabelHeightDp + DAY_PILL_VERTICAL_PAD_DP * 2f
 
-        val curveTopGapDp = if (isTall) TALL_CURVE_TOP_GAP_DP else CURVE_TOP_GAP_DP
+        val desiredDateDp = if (isSpacious) SPACIOUS_DATE_FONT_DP else DATE_FONT_DP
+        val dateRenderedDp = min(
+            desiredDateDp * effectiveFontScale,
+            ((colWidthDp - 4f) / 3.55f).coerceAtLeast(8.5f)
+        )
+        val dateRowHeightDp = dateRenderedDp * GraphGeometry.TEXT_LINE_HEIGHT_FACTOR
+
+        val baseWeatherIconDp = when {
+            isSpacious -> SPACIOUS_WEATHER_ICON_DP
+            isTall -> TALL_WEATHER_ICON_DP
+            isCompactHeight -> COMPACT_WEATHER_ICON_DP
+            else -> WEATHER_ICON_DP
+        }
+        val weatherIconDp = min(baseWeatherIconDp, (colWidthDp * 0.68f).toInt().coerceAtLeast(16))
+
+        val rowGapDp = when {
+            isSpacious || isTall -> TALL_ROW_GAP_DP
+            isCompactHeight -> COMPACT_ROW_GAP_DP
+            else -> ROW_GAP_DP
+        }
+        val iconRainGapDp = when {
+            isSpacious || isTall -> TALL_ICON_RAIN_GAP_DP
+            isCompactHeight -> 0
+            else -> ICON_RAIN_GAP_DP
+        }
+        val curveTopGapDp = when {
+            isSpacious -> SPACIOUS_CURVE_TOP_GAP_DP
+            isTall -> TALL_CURVE_TOP_GAP_DP
+            else -> CURVE_TOP_GAP_DP
+        }
+
+        val rainBaseDp = if (isSpacious || isTall) TALL_RAIN_FONT_DP else RAIN_FONT_DP
+        val rainRenderedDp = min(
+            rainBaseDp * effectiveFontScale,
+            ((colWidthDp - 4f) / 2.65f).coerceAtLeast(8.5f)
+        )
+        val rainRowHeightDp = rainRenderedDp * GraphGeometry.RAIN_LINE_HEIGHT_FACTOR
+        val rainGraphHeightDp = if (isSpacious) SPACIOUS_RAIN_GRAPH_HEIGHT_DP else RAIN_GRAPH_HEIGHT_DP
+
+        val railCityBaseDp = when {
+            isSpacious -> SPACIOUS_RAIL_CITY_FONT_DP
+            isTall -> TALL_RAIL_CITY_FONT_DP
+            else -> RAIL_CITY_FONT_DP
+        }
+        val railCityFontDp = railCityBaseDp * effectiveFontScale
+        val topBarCityBaseDp = if (isSpacious) SPACIOUS_TOP_BAR_CITY_FONT_DP else TOP_BAR_CITY_FONT_DP
+        val topBarCityFontDp = min(
+            topBarCityBaseDp * effectiveFontScale,
+            ((if (topBarHeightDp > 0) topBarHeightDp else TOP_BAR_HEIGHT_DP) * 0.50f).coerceAtLeast(12f)
+        )
+        val railLabelHeightDp = if (useTopBar) {
+            0f
+        } else {
+            val railInnerHeight = heightDp - cardPadDp * 2f
+            val reserved = railRefreshHeightDp + railPinSlotHeightDp + RAIL_VERTICAL_PAD_DP
+            (railInnerHeight - reserved).coerceAtLeast(24f)
+        }
+
+        val visibleDays = days.take(dayCount)
+        val hasAnyRain = hasVisibleRain(visibleDays)
+        val paneBottomPadDp = paneBottomPadDp(useTopBar = useTopBar, cardPadDp = cardPadDp)
+        val baseChromeDp = (cardPadDp + paneBottomPadDp + topBarHeightDp + topBarGapDp).toFloat() +
+            dayRowHeightDp +
+            rowGapDp +
+            weatherIconDp +
+            curveTopGapDp
+        val rainTextSlotDp = iconRainGapDp + rainRowHeightDp
+        val rainGraphSlotDp = iconRainGapDp + rainGraphHeightDp
+
+        // Strict vertical shedding priority: curve floor -> primary rain % -> secondary dates -> rain bar graph
+        val canFitRainText = hasAnyRain &&
+            (heightDp - baseChromeDp - rainTextSlotDp) >= CURVE_FLOOR_WITH_RAIN_TEXT_DP
+        val rainCostForDates = if (canFitRainText) rainTextSlotDp else 0f
+        val showDates = useTopBar &&
+            (heightDp - baseChromeDp - rainCostForDates - dateRowHeightDp) >= CURVE_FLOOR_WITH_RAIN_TEXT_DP
+        val dateSlotDp = if (showDates) dateRowHeightDp else 0f
+
+        val canFitRainGraph = hasAnyRain &&
+            useTopBar &&
+            heightDp >= RAIN_GRAPH_HEIGHT_BREAKPOINT_DP &&
+            sdkInt >= Build.VERSION_CODES.P &&
+            (heightDp - baseChromeDp - dateSlotDp - rainGraphSlotDp) >= CURVE_FLOOR_WITH_RAIN_GRAPH_DP
+
+        val rainMode = when {
+            !hasAnyRain -> RainDisplayMode.NONE
+            canFitRainGraph -> RainDisplayMode.BAR_GRAPH
+            canFitRainText -> RainDisplayMode.TEXT
+            else -> RainDisplayMode.NONE
+        }
+        val actualRainSlotDp = when (rainMode) {
+            RainDisplayMode.NONE -> 0f
+            RainDisplayMode.TEXT -> rainTextSlotDp
+            RainDisplayMode.BAR_GRAPH -> rainGraphSlotDp
+        }
+        val curveHeightDp = (heightDp - baseChromeDp - dateSlotDp - actualRainSlotDp)
+            .coerceAtLeast(CURVE_MIN_HEIGHT_DP)
+
+        val statusMaxDp = if (isCompactHeight) 14f else 16f
+        val statusFontSp = min(STATUS_FONT_SP * safeFontScale, statusMaxDp) / safeFontScale
 
         return WidgetLayoutMetrics(
             isTall = isTall,
+            isSpacious = isSpacious,
+            useTopBar = useTopBar,
+            showDates = showDates,
+            dayCount = dayCount,
+            rainMode = rainMode,
             cardPadDp = cardPadDp,
+            topBarHeightDp = topBarHeightDp,
+            topBarGapDp = topBarGapDp,
             railWidthDp = railWidthDp,
             railGapDp = railGapDp,
+            railRefreshHeightDp = railRefreshHeightDp,
+            railPinSlotHeightDp = railPinSlotHeightDp,
+            railRefreshIconDp = railRefreshIconDp,
+            railPinIconDp = railPinIconDp,
+            railLabelHeightDp = railLabelHeightDp,
+            paneWidthDp = paneWidthDp,
+            curveHeightDp = curveHeightDp,
             rowGapDp = rowGapDp,
             iconRainGapDp = iconRainGapDp,
             curveTopGapDp = curveTopGapDp,
             weatherIconDp = weatherIconDp,
             dayPillHorizPadDp = dayPillHorizPadDp,
             dayRenderedDp = dayRenderedDp,
-            dayFontSp = dayRenderedDp / safeFontScale,
-            rainBaseDp = rainBaseDp,
-            rainFontSp = rainBaseDp * spAdjustment,
+            dayRowHeightDp = dayRowHeightDp,
+            dateRenderedDp = dateRenderedDp,
+            dateRowHeightDp = dateRowHeightDp,
+            rainRenderedDp = rainRenderedDp,
+            rainRowHeightDp = rainRowHeightDp,
+            rainGraphHeightDp = rainGraphHeightDp,
             railCityFontDp = railCityFontDp,
+            topBarCityFontDp = topBarCityFontDp,
+            statusFontSp = statusFontSp,
+            safeFontScale = safeFontScale,
             effectiveFontScale = effectiveFontScale
         )
     }
@@ -189,9 +468,9 @@ object WidgetTokens {
 /**
  * Three white-alpha `ARGB_8888` monochrome curve layers tinted live in Glance/Compose via
  * resource-backed `ColorFilter.tint(...)`:
- * - [onSurfaceLayer]: neutral range band (`7%` alpha) + halo-cleared anchored High & Low digits (`100%` Bold)
- * - [highLayer]: semantic red High curve (`2.2dp`) + Today hollow ring
- * - [lowLayer]: semantic blue Low curve (`2.2dp`) + Today hollow ring
+ * - [onSurfaceLayer]: neutral range band (`8%` alpha) + halo-cleared anchored High & Low digits (`100%` Bold)
+ * - [highLayer]: semantic red High curve + Today hollow ring
+ * - [lowLayer]: semantic blue Low curve + Today hollow ring
  */
 data class CurveLayers(
     val onSurfaceLayer: Bitmap,
@@ -200,30 +479,34 @@ data class CurveLayers(
 )
 
 /**
+ * Two white-alpha `ARGB_8888` monochrome rain bar graph layers tinted live in Glance/Compose:
+ * - [barsLayer]: subtle capsule track (`14%` alpha) + filled rounded rain bars (`100%` alpha), tinted `widget_low_curve`
+ * - [labelsLayer]: tabular `%` labels above bars (`100%` alpha), tinted `onSurfaceVariant`
+ */
+data class RainGraphLayers(
+    val barsLayer: Bitmap,
+    val labelsLayer: Bitmap
+)
+
+/**
  * Pure geometry, font-scaled layout budget, text-fitting, and Binder memory helpers exposed for
  * deterministic JVM unit testing.
  */
 object GraphGeometry {
     const val CURVE_LAYER_COUNT = 3
+    const val RAIN_GRAPH_LAYER_COUNT = 2
 
-    // API 26-27 inline Binder parcel limit is 1 MB; SizeMode.Exact sends portrait + landscape
-    // (2 orientations) in one IPC, so cap combined per-orientation bitmaps <= 256 KB
-    // (224 KB for 3 curve layers + 32 KB for vertical city label -> <= 512 KB total).
-    const val LEGACY_CURVE_MAX_BYTES = 224 * 1024
-    const val LEGACY_LABEL_MAX_BYTES = 32 * 1024
+    // API 26-27 inline Binder parcel limit is 1 MB; keep total across all size buckets <= 512 KiB.
+    const val LEGACY_TOTAL_IPC_MAX_BYTES = 512 * 1024L
 
-    // API 28+ ashmem RemoteViews transport: 2.0 MiB curve + 128 KiB label = 2.125 MiB/orientation
-    // (~4.46 MB across 2 orientations, >1 MB below 720p host ceiling while delivering ~2.5x retina text).
-    const val MODERN_CURVE_MAX_BYTES = 2 * 1024 * 1024
-    const val MODERN_LABEL_MAX_BYTES = 128 * 1024
-
-    // API 29+ rounded Google Sans Flex day/rain bitmap budgets (+176 KiB/orientation total).
-    // API 26-28 keeps Glance Text for day/rain rows (zero extra Binder IPC overhead).
-    const val MODERN_DAY_LABEL_MAX_BYTES = 16 * 1024
-    const val MODERN_RAIN_ROW_MAX_BYTES = 64 * 1024
+    // API 28+ ashmem RemoteViews limit: keep total across 1..6 size buckets <= 4.4 MiB (safe on 720p
+    // hosts and 4-bucket foldables), while capping single-bucket devices at 2.4 MiB for crisp tablets.
+    const val MODERN_TOTAL_IPC_MAX_BYTES = 4_400 * 1024L
+    const val MODERN_SINGLE_BUCKET_CAP_BYTES = 2_400 * 1024L
 
     const val TODAY_NODE_RADIUS = 3.2f
     const val TODAY_NODE_STROKE = 2.0f
+    const val SPACIOUS_TODAY_NODE_RADIUS = 3.5f
     const val TIGHT_TODAY_NODE_RADIUS = 2.2f
     const val TIGHT_TODAY_NODE_STROKE = 1.6f
     const val TIGHT_GAP_THRESHOLD_DP = 11f
@@ -231,11 +514,14 @@ object GraphGeometry {
 
     const val LABEL_HALO_STROKE_DP = 3.5f
     const val CURVE_STROKE_DP = 2.2f
+    const val SPACIOUS_CURVE_STROKE_DP = 2.5f
     const val TEMP_TODAY_FONT_DP = 13.0f
     const val TEMP_DAY_FONT_DP = 12.5f
     const val TEMP_TALL_TODAY_FONT_DP = 13.5f
     const val TEMP_TALL_DAY_FONT_DP = 13.0f
-    const val MAX_BITMAP_FONT_SCALE = 1.2f
+    const val TEMP_SPACIOUS_TODAY_FONT_DP = 14.5f
+    const val TEMP_SPACIOUS_DAY_FONT_DP = 13.5f
+    const val MAX_BITMAP_FONT_SCALE = 1.45f
 
     // Numeral/degree vertical bounds for Google Sans Flex (glyf ymin=-0.02em..ymax=0.74em)
     const val TEMP_CAP_HEIGHT_FACTOR = 0.76f
@@ -244,64 +530,98 @@ object GraphGeometry {
     const val HIGH_LABEL_DAY_OFFSET_DP = 6.5f
     const val LOW_LABEL_DAY_OFFSET_DP = 4.5f
 
-    private const val TEXT_LINE_HEIGHT_FACTOR = 1.36f
-    private const val RAIN_LINE_HEIGHT_FACTOR = 1.22f
+    const val TEXT_LINE_HEIGHT_FACTOR = 1.36f
+    const val RAIN_LINE_HEIGHT_FACTOR = 1.22f
 
-    fun curveMaxBytes(sdkInt: Int = Build.VERSION.SDK_INT): Long =
-        if (sdkInt < Build.VERSION_CODES.P) LEGACY_CURVE_MAX_BYTES.toLong() else MODERN_CURVE_MAX_BYTES.toLong()
+    /**
+     * Allocates exact per-bucket bitmap byte ceilings across every active bitmap layer so
+     * `budget.totalPerBucketBytes(dayCount) * sizeBucketCount` stays unconditionally within the
+     * platform IPC ceiling across API 26–35 and 1..6 size buckets (including foldables).
+     */
+    fun resolveBitmapBudget(
+        sdkInt: Int = Build.VERSION.SDK_INT,
+        sizeBucketCount: Int = 2,
+        dayCount: Int = 7,
+        showDates: Boolean = false,
+        rainMode: RainDisplayMode = RainDisplayMode.TEXT,
+        useTopBar: Boolean = false
+    ): BitmapBudget {
+        val buckets = sizeBucketCount.coerceIn(1, 6)
+        val safeDays = dayCount.coerceIn(1, 7)
+        val isLegacy = sdkInt < Build.VERSION_CODES.P
+        val usesCustomTextBitmaps = sdkInt >= Build.VERSION_CODES.Q
 
-    fun labelMaxBytes(sdkInt: Int = Build.VERSION.SDK_INT): Long =
-        if (sdkInt < Build.VERSION_CODES.P) LEGACY_LABEL_MAX_BYTES.toLong() else MODERN_LABEL_MAX_BYTES.toLong()
+        val perBucketCap = if (isLegacy) {
+            LEGACY_TOTAL_IPC_MAX_BYTES / buckets
+        } else {
+            min(MODERN_SINGLE_BUCKET_CAP_BYTES, MODERN_TOTAL_IPC_MAX_BYTES / buckets)
+        }
 
-    fun dayLabelMaxBytes(sdkInt: Int = Build.VERSION.SDK_INT): Long =
-        if (sdkInt >= Build.VERSION_CODES.Q) MODERN_DAY_LABEL_MAX_BYTES.toLong() else 0L
+        val curveWeight = 76L
+        // Vertical left rail always uses a rotated bitmap; horizontal top bar uses a bitmap on API 29+
+        // and zero-byte Glance Text on API 26-28.
+        val locationWeight = if (!useTopBar || usesCustomTextBitmaps) 6L else 0L
+        val dayTotalWeight = if (usesCustomTextBitmaps) 5L else 0L
+        val dateRowWeight = if (usesCustomTextBitmaps && showDates) 3L else 0L
+        val rainRowWeight = if (usesCustomTextBitmaps && rainMode == RainDisplayMode.TEXT) 3L else 0L
+        val rainGraphWeight = if (!isLegacy && rainMode == RainDisplayMode.BAR_GRAPH) 10L else 0L
+        val totalWeight = curveWeight + locationWeight + dayTotalWeight + dateRowWeight + rainRowWeight + rainGraphWeight
 
-    fun rainRowMaxBytes(sdkInt: Int = Build.VERSION.SDK_INT): Long =
-        if (sdkInt >= Build.VERSION_CODES.Q) MODERN_RAIN_ROW_MAX_BYTES.toLong() else 0L
+        val locationBytes = if (locationWeight > 0L) (perBucketCap * locationWeight) / totalWeight else 0L
+        val dayBytesPerLabel = if (dayTotalWeight > 0L) ((perBucketCap * dayTotalWeight) / totalWeight) / safeDays else 0L
+        val dateRowBytes = if (dateRowWeight > 0L) (perBucketCap * dateRowWeight) / totalWeight else 0L
+        val rainRowBytes = if (rainRowWeight > 0L) (perBucketCap * rainRowWeight) / totalWeight else 0L
+        val rainGraphBytes = if (rainGraphWeight > 0L) (perBucketCap * rainGraphWeight) / totalWeight else 0L
+        val otherBytes = locationBytes + dayBytesPerLabel * safeDays + dateRowBytes + rainRowBytes + rainGraphBytes
+        val curveBytes = (perBucketCap - otherBytes).coerceAtLeast(1L)
 
-    fun dayLabelHeightDp(layout: WidgetLayoutMetrics): Float =
-        layout.dayRenderedDp * TEXT_LINE_HEIGHT_FACTOR
+        return BitmapBudget(
+            curveMaxBytes = curveBytes,
+            locationLabelMaxBytes = locationBytes,
+            dayLabelMaxBytes = dayBytesPerLabel,
+            dateRowMaxBytes = dateRowBytes,
+            rainRowMaxBytes = rainRowBytes,
+            rainGraphMaxBytes = rainGraphBytes
+        )
+    }
 
-    fun dayRowHeightDp(layout: WidgetLayoutMetrics): Float =
-        dayLabelHeightDp(layout) + WidgetTokens.DAY_PILL_VERTICAL_PAD_DP * 2f
-
-    fun rainRowHeightDp(layout: WidgetLayoutMetrics): Float =
-        layout.rainBaseDp * layout.effectiveFontScale * RAIN_LINE_HEIGHT_FACTOR
-
-    fun columnCenterX(index: Int, count: Int = 7, width: Float): Float {
-        return ((index + 0.5f) / count.coerceAtLeast(1).toFloat()) * width
+    fun columnCenterX(index: Int, count: Int = 7, width: Float, isRtl: Boolean = false): Float {
+        val safeCount = count.coerceAtLeast(1)
+        val visualIndex = if (isRtl) (safeCount - 1 - index) else index
+        return ((visualIndex + 0.5f) / safeCount.toFloat()) * width
     }
 
     /**
-     * Estimates the remaining live vertical dp height available to the `defaultWeight()` curve Box
-     * inside the right 7-day forecast column using the exact resolved [layout] metrics.
+     * Horizontal compensation factor (`renderedAspect / targetAspect`) applied to `textScaleX`
+     * and bar widths when [constrainedBitmapSize] clamps height up to `minHeightPx` on wide
+     * multi-bucket strips, preserving natural 1:1 glyph and rounded-cap proportions under `FillBounds`.
      */
-    fun estimateCurveHeightDp(
-        widgetHeightDp: Float,
-        layout: WidgetLayoutMetrics,
-        hasAnyRain: Boolean
+    fun aspectCompensationScaleX(
+        safeW: Int,
+        safeH: Int,
+        targetWidthPx: Int,
+        targetHeightPx: Int
     ): Float {
-        val dayRowDp = dayRowHeightDp(layout)
-        val rainSlotDp = if (hasAnyRain) layout.iconRainGapDp + rainRowHeightDp(layout) else 0f
-        val chromeDp = (layout.cardPadDp + layout.paneBottomPadDp).toFloat() +
-            dayRowDp +
-            layout.rowGapDp +
-            layout.weatherIconDp +
-            rainSlotDp +
-            layout.curveTopGapDp
-        return (widgetHeightDp - chromeDp).coerceAtLeast(WidgetTokens.CURVE_MIN_HEIGHT_DP)
+        if (safeW <= 0 || safeH <= 0 || targetWidthPx <= 0 || targetHeightPx <= 0) return 1f
+        val renderedAspect = safeW.toFloat() / safeH.toFloat()
+        val targetAspect = targetWidthPx.toFloat() / targetHeightPx.toFloat()
+        return (renderedAspect / targetAspect).coerceIn(0.5f, 2.0f)
     }
 
     /**
-     * Estimates the vertical dp height available to the rotated city label inside the left rail
-     * between the top refresh hit target and bottom location pin (matching 1x bottom rail padding).
+     * Uniformly scales a requested font size down when the widest formatted label across columns
+     * would otherwise exceed the available per-column width (guarding `"104°"`, `"-18°"`, `"100%"`,
+     * and wider localized abbreviations against collision).
      */
-    fun estimateRailLabelHeightDp(widgetHeightDp: Float, cardPadDp: Float): Float {
-        val railInnerHeight = widgetHeightDp - cardPadDp * 2f
-        val reserved = WidgetTokens.RAIL_REFRESH_HEIGHT_DP +
-            WidgetTokens.RAIL_PIN_SLOT_HEIGHT_DP +
-            WidgetTokens.RAIL_VERTICAL_PAD_DP
-        return (railInnerHeight - reserved).coerceAtLeast(32f)
+    fun fitFontSizeToWidth(
+        desiredSizePx: Float,
+        measuredMaxWidthPx: Float,
+        allowedWidthPx: Float,
+        minSizePx: Float
+    ): Float {
+        if (measuredMaxWidthPx <= 0f || measuredMaxWidthPx <= allowedWidthPx) return desiredSizePx
+        val shrink = (allowedWidthPx / measuredMaxWidthPx).coerceIn(0f, 1f)
+        return max(minSizePx, desiredSizePx * shrink)
     }
 
     fun highLabelMinY(tempTextPx: Float, haloHalfPx: Float): Float =
@@ -357,11 +677,16 @@ object GraphGeometry {
      * Returns `(radiusPx, strokePx)` for Today's hollow dots, shrinking smoothly on tight diurnal
      * swings (`< 11dp`) so High and Low rings never fuse.
      */
-    fun todayDotMetrics(diurnalGapPx: Float, scale: Float): Pair<Float, Float> {
+    fun todayDotMetrics(
+        diurnalGapPx: Float,
+        scale: Float,
+        isSpacious: Boolean = false
+    ): Pair<Float, Float> {
         return if (diurnalGapPx < TIGHT_GAP_THRESHOLD_DP * scale) {
             (TIGHT_TODAY_NODE_RADIUS * scale) to (TIGHT_TODAY_NODE_STROKE * scale)
         } else {
-            (TODAY_NODE_RADIUS * scale) to (TODAY_NODE_STROKE * scale)
+            val baseRadius = if (isSpacious) SPACIOUS_TODAY_NODE_RADIUS else TODAY_NODE_RADIUS
+            (baseRadius * scale) to (TODAY_NODE_STROKE * scale)
         }
     }
 
@@ -450,7 +775,7 @@ object GraphGeometry {
     }
 
     /**
-     * Single SSOT bitmap dimension cap shared by curve layers and vertical rail labels.
+     * Single SSOT bitmap dimension cap shared by curve layers, rain graphs, row text, and location labels.
      * Preserves aspect ratio while unconditionally enforcing `layerCount * w * h * 4L <= maxTotalBytes`.
      */
     fun constrainedBitmapSize(
@@ -560,7 +885,8 @@ object GraphGeometry {
 
 /**
  * Renders live-tintable monochrome `ARGB_8888` bitmaps for the 3-layer anchored temperature curve
- * graph and the rotated `-90°` left-rail city label.
+ * graph, 2-layer rain bar graph, unified column text rows (rain % and dates), day pills, and
+ * vertical/horizontal location labels.
  */
 object ForecastGraphRenderer {
 
@@ -656,7 +982,9 @@ object ForecastGraphRenderer {
         text: String,
         fontDp: Float,
         heightDp: Float,
+        maxWidthDp: Float,
         density: Float,
+        maxTotalBytes: Long,
         context: Context
     ): DayLabelBitmap {
         val paint = createFlexTextPaint(
@@ -669,18 +997,27 @@ object ForecastGraphRenderer {
             color = Color.WHITE
             textSize = fontDp
         }
-        val textWidthDp = (paint.measureText(text) + 2f).coerceAtLeast(fontDp)
+        val measuredDp = paint.measureText(text) + 2f
+        val allowedDp = maxWidthDp.coerceAtLeast(fontDp)
+        val fittedFontDp = GraphGeometry.fitFontSizeToWidth(
+            desiredSizePx = fontDp,
+            measuredMaxWidthPx = measuredDp,
+            allowedWidthPx = allowedDp,
+            minSizePx = 8f
+        )
+        paint.textSize = fittedFontDp
+        val textWidthDp = min(allowedDp, (paint.measureText(text) + 2f).coerceAtLeast(fittedFontDp))
         val (safeW, safeH) = GraphGeometry.constrainedBitmapSize(
             requestedWidthPx = (textWidthDp * density).toInt(),
             requestedHeightPx = (heightDp * density).toInt(),
             layerCount = 1,
-            maxTotalBytes = GraphGeometry.MODERN_DAY_LABEL_MAX_BYTES.toLong(),
+            maxTotalBytes = maxTotalBytes,
             minWidthPx = 16,
             minHeightPx = 16
         )
         val bitmap = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
         val scale = safeH.toFloat() / heightDp.coerceAtLeast(1f)
-        paint.textSize = fontDp * scale
+        paint.textSize = fittedFontDp * scale
         renderCenteredBitmapText(
             canvas = Canvas(bitmap),
             text = text,
@@ -694,54 +1031,174 @@ object ForecastGraphRenderer {
         )
     }
 
-    fun renderRainRowBitmap(
-        days: List<DailyForecast>,
+    /**
+     * Unified single-row column text renderer used for both the rain `%` text row and the
+     * expanded short month+date row, clamping font size to column width and mirroring in RTL.
+     */
+    fun renderColumnTextRowBitmap(
+        labels: List<String>,
         targetWidthPx: Int,
         targetHeightPx: Int,
         rowWidthDp: Float,
-        rainFontDp: Float,
-        effectiveFontScale: Float,
+        fontDp: Float,
+        maxTotalBytes: Long,
+        isRtl: Boolean = false,
+        tabularDigits: Boolean = true,
         context: Context
     ): Bitmap {
         val (safeW, safeH) = GraphGeometry.constrainedBitmapSize(
             requestedWidthPx = targetWidthPx,
             requestedHeightPx = targetHeightPx,
             layerCount = 1,
-            maxTotalBytes = GraphGeometry.MODERN_RAIN_ROW_MAX_BYTES.toLong(),
+            maxTotalBytes = maxTotalBytes,
             minWidthPx = 120,
             minHeightPx = 16
         )
         val bitmap = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
-        val slice = days.take(7)
-        if (slice.isEmpty()) return bitmap
+        if (labels.isEmpty()) return bitmap
 
-        val scale = (safeW.toFloat() / rowWidthDp.coerceAtLeast(140f)).coerceAtLeast(0.55f)
-        val safeFontScale = effectiveFontScale.coerceIn(0.85f, GraphGeometry.MAX_BITMAP_FONT_SCALE)
+        val scaleX = (safeW.toFloat() / rowWidthDp.coerceAtLeast(140f)).coerceAtLeast(0.55f)
+        val aspectScaleX = GraphGeometry.aspectCompensationScaleX(safeW, safeH, targetWidthPx, targetHeightPx)
+        val scaleY = scaleX / aspectScaleX
+        val colWidthPx = safeW.toFloat() / labels.size.toFloat()
         val paint = createFlexTextPaint(
             context = context,
             weight = 500,
             roundness = 50,
             fallbackFamily = "sans-serif-medium",
             fallbackStyle = Typeface.NORMAL,
-            tabularDigits = true
+            tabularDigits = tabularDigits
         ).apply {
             color = Color.WHITE
-            textSize = rainFontDp * scale * safeFontScale
+            textScaleX = aspectScaleX
+            textSize = fontDp * scaleY
         }
+
+        val maxMeasuredPx = labels.maxOfOrNull { if (it.isBlank()) 0f else paint.measureText(it) } ?: 0f
+        paint.textSize = GraphGeometry.fitFontSizeToWidth(
+            desiredSizePx = paint.textSize,
+            measuredMaxWidthPx = maxMeasuredPx,
+            allowedWidthPx = (colWidthPx - 3f * scaleX).coerceAtLeast(8f),
+            minSizePx = 7.5f * scaleY
+        )
+
         val canvas = Canvas(bitmap)
-        slice.forEachIndexed { index, day ->
-            val label = WidgetTokens.rainChanceText(day)
+        labels.forEachIndexed { index, label ->
             if (label.isNotBlank()) {
                 renderCenteredBitmapText(
                     canvas = canvas,
                     text = label,
-                    centerX = GraphGeometry.columnCenterX(index, slice.size, safeW.toFloat()),
+                    centerX = GraphGeometry.columnCenterX(index, labels.size, safeW.toFloat(), isRtl),
                     heightPx = safeH.toFloat(),
                     paint = paint
                 )
             }
         }
         return bitmap
+    }
+
+    /**
+     * Renders 2 live-tintable monochrome layers for the tallest vertical tier's rain bar graph:
+     * rounded vertical tracks + filled bars on [RainGraphLayers.barsLayer] and `%` labels above
+     * each bar on [RainGraphLayers.labelsLayer], mirrored cleanly in RTL.
+     */
+    fun renderRainGraphLayers(
+        days: List<DailyForecast>,
+        targetWidthPx: Int,
+        targetHeightPx: Int,
+        graphWidthDp: Float,
+        fontDp: Float,
+        maxTotalBytes: Long,
+        isRtl: Boolean = false,
+        context: Context
+    ): RainGraphLayers {
+        val (safeW, safeH) = GraphGeometry.constrainedBitmapSize(
+            requestedWidthPx = targetWidthPx,
+            requestedHeightPx = targetHeightPx,
+            layerCount = GraphGeometry.RAIN_GRAPH_LAYER_COUNT,
+            maxTotalBytes = maxTotalBytes,
+            minWidthPx = 120,
+            minHeightPx = 32
+        )
+        val barsBitmap = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+        val labelsBitmap = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+        val slice = days.take(7)
+        if (slice.isEmpty()) return RainGraphLayers(barsBitmap, labelsBitmap)
+
+        val width = safeW.toFloat()
+        val height = safeH.toFloat()
+        val scaleX = (width / graphWidthDp.coerceAtLeast(140f)).coerceAtLeast(0.55f)
+        val aspectScaleX = GraphGeometry.aspectCompensationScaleX(safeW, safeH, targetWidthPx, targetHeightPx)
+        val scaleY = scaleX / aspectScaleX
+        val colWidthPx = width / slice.size.toFloat()
+
+        val labelPaint = createFlexTextPaint(
+            context = context,
+            weight = 600,
+            roundness = 50,
+            fallbackFamily = "sans-serif-medium",
+            fallbackStyle = Typeface.BOLD,
+            tabularDigits = true
+        ).apply {
+            color = Color.WHITE
+            textScaleX = aspectScaleX
+            textSize = fontDp * scaleY
+        }
+        val maxLabelWidthPx = slice.maxOfOrNull { day ->
+            val txt = WidgetTokens.rainChanceText(day)
+            if (txt.isBlank()) 0f else labelPaint.measureText(txt)
+        } ?: 0f
+        labelPaint.textSize = GraphGeometry.fitFontSizeToWidth(
+            desiredSizePx = labelPaint.textSize,
+            measuredMaxWidthPx = maxLabelWidthPx,
+            allowedWidthPx = (colWidthPx - 4f * scaleX).coerceAtLeast(8f),
+            minSizePx = 8f * scaleY
+        )
+
+        val fm = labelPaint.fontMetrics
+        val labelLineHeightPx = (fm.descent - fm.ascent) + 3f * scaleY
+        val bottomPadPx = 2f * scaleY
+        val maxBarHeightPx = (height - labelLineHeightPx - bottomPadPx).coerceAtLeast(10f * scaleY)
+        val barWidthPx = (colWidthPx * 0.34f).coerceIn(10f * scaleX, 18f * scaleX)
+        val cornerRadiusY = min((barWidthPx / aspectScaleX) * 0.45f, 6f * scaleY)
+        val cornerRadiusX = cornerRadiusY * aspectScaleX
+        val barBottomPx = height - bottomPadPx
+        val trackTopPx = barBottomPx - maxBarHeightPx
+        val labelBaselinePx = (trackTopPx - 3f * scaleY - fm.descent).coerceAtLeast(-fm.ascent + 1f)
+
+        val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = whiteWithAlpha(0.14f)
+        }
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.WHITE
+        }
+
+        val barsCanvas = Canvas(barsBitmap)
+        val labelsCanvas = Canvas(labelsBitmap)
+        val rect = RectF()
+
+        slice.forEachIndexed { index, day ->
+            val cx = GraphGeometry.columnCenterX(index, slice.size, width, isRtl)
+            val left = cx - barWidthPx * 0.5f
+            val right = cx + barWidthPx * 0.5f
+
+            rect.set(left, trackTopPx, right, barBottomPx)
+            barsCanvas.drawRoundRect(rect, cornerRadiusX, cornerRadiusY, trackPaint)
+
+            val pct = day.precipitationProbability.coerceIn(0, 100)
+            if (pct >= WidgetTokens.RAIN_DISPLAY_THRESHOLD_PCT) {
+                val minFillPx = (barWidthPx / aspectScaleX) * 0.65f
+                val fillHeightPx = max(minFillPx, (pct / 100f) * maxBarHeightPx)
+                    .coerceAtMost(maxBarHeightPx)
+                rect.set(left, barBottomPx - fillHeightPx, right, barBottomPx)
+                barsCanvas.drawRoundRect(rect, cornerRadiusX, cornerRadiusY, fillPaint)
+                labelsCanvas.drawText("${pct}%", cx, labelBaselinePx, labelPaint)
+            }
+        }
+
+        return RainGraphLayers(barsLayer = barsBitmap, labelsLayer = labelsBitmap)
     }
 
     fun renderCurveLayers(
@@ -752,6 +1209,9 @@ object ForecastGraphRenderer {
         curveWidthDp: Float,
         effectiveFontScale: Float = 1f,
         isTall: Boolean = false,
+        isSpacious: Boolean = false,
+        maxTotalBytes: Long,
+        isRtl: Boolean = false,
         today: LocalDate = LocalDate.now(),
         context: Context
     ): CurveLayers {
@@ -759,7 +1219,7 @@ object ForecastGraphRenderer {
             requestedWidthPx = targetWidthPx,
             requestedHeightPx = targetHeightPx,
             layerCount = GraphGeometry.CURVE_LAYER_COUNT,
-            maxTotalBytes = GraphGeometry.curveMaxBytes(),
+            maxTotalBytes = maxTotalBytes,
             minWidthPx = 120,
             minHeightPx = 36
         )
@@ -767,8 +1227,12 @@ object ForecastGraphRenderer {
         val highBitmap = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
         val lowBitmap = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
 
-        val slice = days.take(7)
-        if (slice.isEmpty()) return CurveLayers(onSurfaceBitmap, highBitmap, lowBitmap)
+        val logicalSlice = days.take(7)
+        if (logicalSlice.isEmpty()) return CurveLayers(onSurfaceBitmap, highBitmap, lowBitmap)
+
+        // Reverse visual order in RTL so X coordinates stay strictly increasing for monotoneCubicSegments
+        // while column 0 (Today) sits on the right edge matching Glance/Compose RTL Row ordering.
+        val slice = if (isRtl) logicalSlice.asReversed() else logicalSlice
 
         val width = safeW.toFloat()
         val height = safeH.toFloat()
@@ -777,12 +1241,55 @@ object ForecastGraphRenderer {
 
         val count = slice.size
         val colWidth = width / count.toFloat()
-        val colXs = FloatArray(count) { i -> GraphGeometry.columnCenterX(i, count, width) }
+        val colXs = FloatArray(count) { i -> GraphGeometry.columnCenterX(i, count, width, isRtl = false) }
 
-        val todayFontDp = if (isTall) GraphGeometry.TEMP_TALL_TODAY_FONT_DP else GraphGeometry.TEMP_TODAY_FONT_DP
-        val dayFontDp = if (isTall) GraphGeometry.TEMP_TALL_DAY_FONT_DP else GraphGeometry.TEMP_DAY_FONT_DP
-        val tempTodaySizePx = min(todayFontDp * scale * safeFontScale, colWidth * 0.44f)
-        val tempDaySizePx = min(dayFontDp * scale * safeFontScale, colWidth * 0.42f)
+        val todayFontDp = when {
+            isSpacious -> GraphGeometry.TEMP_SPACIOUS_TODAY_FONT_DP
+            isTall -> GraphGeometry.TEMP_TALL_TODAY_FONT_DP
+            else -> GraphGeometry.TEMP_TODAY_FONT_DP
+        }
+        val dayFontDp = when {
+            isSpacious -> GraphGeometry.TEMP_SPACIOUS_DAY_FONT_DP
+            isTall -> GraphGeometry.TEMP_TALL_DAY_FONT_DP
+            else -> GraphGeometry.TEMP_DAY_FONT_DP
+        }
+        var tempTodaySizePx = min(todayFontDp * scale * safeFontScale, colWidth * 0.44f)
+        var tempDaySizePx = min(dayFontDp * scale * safeFontScale, colWidth * 0.42f)
+
+        val haloStrokePx = GraphGeometry.LABEL_HALO_STROKE_DP * scale
+        val haloHalfPx = haloStrokePx * 0.5f
+
+        val todayIndex = slice.indexOfFirst { it.isToday(today) }.takeIf { it >= 0 }
+
+        // Hoist paint before curveVerticalPaddingPx so 4-char temp clamping (measured at each
+        // day's actual target size, including Today) drives vertical headroom and reuses labelPaint.
+        val labelPaint = createFlexTextPaint(
+            context = context,
+            weight = 700,
+            roundness = 50,
+            fallbackFamily = "sans-serif",
+            fallbackStyle = Typeface.BOLD,
+            tabularDigits = true
+        ).apply {
+            style = Paint.Style.FILL
+            color = Color.WHITE
+        }
+        val allowedTempWidthPx = (colWidth - haloStrokePx - 2f * scale).coerceAtLeast(8f * scale)
+        var shrinkRatio = 1f
+        for (i in slice.indices) {
+            labelPaint.textSize = if (i == todayIndex) tempTodaySizePx else tempDaySizePx
+            val widestPx = max(
+                labelPaint.measureText("${unit.format(slice[i].highCelsius)}°"),
+                labelPaint.measureText("${unit.format(slice[i].lowCelsius)}°")
+            )
+            if (widestPx > allowedTempWidthPx && widestPx > 0f) {
+                shrinkRatio = min(shrinkRatio, allowedTempWidthPx / widestPx)
+            }
+        }
+        if (shrinkRatio < 1f) {
+            tempDaySizePx = max(8f * scale, tempDaySizePx * shrinkRatio)
+            tempTodaySizePx = max(8.5f * scale, tempTodaySizePx * shrinkRatio)
+        }
 
         val maxTempC = slice.maxOf { it.highCelsius }.toFloat()
         val minTempC = slice.minOf { it.lowCelsius }.toFloat()
@@ -820,29 +1327,16 @@ object ForecastGraphRenderer {
             close()
         }
 
-        val todayIndex = slice.indexOfFirst { it.isToday(today) }.takeIf { it >= 0 }
-        val haloStrokePx = GraphGeometry.LABEL_HALO_STROKE_DP * scale
-        val haloHalfPx = haloStrokePx * 0.5f
-
-        val measurePaint = createFlexTextPaint(
-            context = context,
-            weight = 700,
-            roundness = 50,
-            fallbackFamily = "sans-serif",
-            fallbackStyle = Typeface.BOLD,
-            tabularDigits = true
-        )
-
         val labels = buildList(count * 2) {
             for (i in slice.indices) {
                 val isToday = i == todayIndex
                 val tempSize = if (isToday) tempTodaySizePx else tempDaySizePx
-                measurePaint.textSize = tempSize
+                labelPaint.textSize = tempSize
                 val diurnalGap = lowPoints[i].y - highPoints[i].y
                 val tightPush = GraphGeometry.tightSwingLabelPushPx(diurnalGap, scale)
 
                 val hText = "${unit.format(slice[i].highCelsius)}°"
-                val hHalfW = measurePaint.measureText(hText) * 0.5f
+                val hHalfW = labelPaint.measureText(hText) * 0.5f
                 val hBaseOffset = (if (isToday) GraphGeometry.TODAY_LABEL_OFFSET_DP else GraphGeometry.HIGH_LABEL_DAY_OFFSET_DP) * scale
                 val hLift = GraphGeometry.slopeLiftPx(highPoints, i, isHigh = true, scale = scale)
                 val hMinY = GraphGeometry.highLabelMinY(tempSize, haloHalfPx)
@@ -857,7 +1351,7 @@ object ForecastGraphRenderer {
                 )
 
                 val lText = "${unit.format(slice[i].lowCelsius)}°"
-                val lHalfW = measurePaint.measureText(lText) * 0.5f
+                val lHalfW = labelPaint.measureText(lText) * 0.5f
                 val lCapHeight = tempSize * GraphGeometry.TEMP_CAP_HEIGHT_FACTOR
                 val lBaseOffset = lCapHeight + (if (isToday) GraphGeometry.TODAY_LABEL_OFFSET_DP else GraphGeometry.LOW_LABEL_DAY_OFFSET_DP) * scale
                 val lLift = GraphGeometry.slopeLiftPx(lowPoints, i, isHigh = false, scale = scale)
@@ -898,16 +1392,17 @@ object ForecastGraphRenderer {
         val lowCanvas = Canvas(lowBitmap)
         val allCanvases = arrayOf(onSurfaceCanvas, highCanvas, lowCanvas)
 
-        // 1. Draw neutral range band (onSurface @ 8%) + equal-weight 2.2dp High/Low curves
+        // 1. Draw neutral range band (onSurface @ 8%) + equal-weight High/Low curves
         val bandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             color = whiteWithAlpha(0.08f)
         }
         onSurfaceCanvas.drawPath(bandPath, bandPaint)
 
+        val curveStrokeDp = if (isSpacious) GraphGeometry.SPACIOUS_CURVE_STROKE_DP else GraphGeometry.CURVE_STROKE_DP
         val curvePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = GraphGeometry.CURVE_STROKE_DP * scale
+            strokeWidth = curveStrokeDp * scale
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
             color = Color.WHITE
@@ -919,7 +1414,11 @@ object ForecastGraphRenderer {
         if (todayIndex != null) {
             val todayHigh = highPoints[todayIndex]
             val todayLow = lowPoints[todayIndex]
-            val (todayR, todayStroke) = GraphGeometry.todayDotMetrics(todayLow.y - todayHigh.y, scale)
+            val (todayR, todayStroke) = GraphGeometry.todayDotMetrics(
+                diurnalGapPx = todayLow.y - todayHigh.y,
+                scale = scale,
+                isSpacious = isSpacious
+            )
 
             for (canvas in allCanvases) {
                 canvas.drawCircle(todayHigh.x, todayHigh.y, todayR, clearFillPaint)
@@ -935,8 +1434,7 @@ object ForecastGraphRenderer {
             lowCanvas.drawCircle(todayLow.x, todayLow.y, todayR, ringPaint)
         }
 
-        // 3. Clear full glyph interiors + 3.5dp halos across all 3 layers AFTER rings so anchored
-        //    digits stay legible even when Today's ring sits close on compact heights.
+        // 3. Clear full glyph interiors + halos across all 3 layers AFTER rings
         for (label in labels) {
             haloClearPaint.textSize = label.textSizePx
             for (canvas in allCanvases) {
@@ -945,17 +1443,6 @@ object ForecastGraphRenderer {
         }
 
         // 4. Draw equal-prominence Bold 100% alpha High & Low digits on onSurfaceLayer
-        val labelPaint = createFlexTextPaint(
-            context = context,
-            weight = 700,
-            roundness = 50,
-            fallbackFamily = "sans-serif",
-            fallbackStyle = Typeface.BOLD,
-            tabularDigits = true
-        ).apply {
-            style = Paint.Style.FILL
-            color = Color.WHITE
-        }
         for (label in labels) {
             labelPaint.textSize = label.textSizePx
             onSurfaceCanvas.drawText(label.text, label.x, label.baselineY, labelPaint)
@@ -969,50 +1456,56 @@ object ForecastGraphRenderer {
     }
 
     /**
-     * Renders a compact white-alpha `-90°` rotated bottom-to-top city label for the left tonal
-     * rail, preserving [staleSuffix] (e.g., `" · 2h"`) by ellipsizing only [locationLabel].
+     * Unified location label bitmap renderer for both the `-90°` vertical left rail (`vertical = true`)
+     * and the start-aligned horizontal top bar (`vertical = false`), preserving [staleSuffix]
+     * (e.g., `" · 2h"`) by ellipsizing only [locationLabel] and aligning to the start edge in RTL.
      */
-    fun renderVerticalLabelBitmap(
+    fun renderLocationLabelBitmap(
         locationLabel: String,
         staleSuffix: String,
         targetWidthPx: Int,
         targetHeightPx: Int,
-        labelWidthDp: Float,
-        cityFontDp: Float = WidgetTokens.RAIL_CITY_FONT_DP,
-        effectiveFontScale: Float = 1f,
+        referenceCrossDp: Float,
+        cityFontDp: Float,
+        maxTotalBytes: Long,
+        vertical: Boolean = true,
+        isRtl: Boolean = false,
         context: Context
     ): Bitmap {
         val (safeW, safeH) = GraphGeometry.constrainedBitmapSize(
             requestedWidthPx = targetWidthPx,
             requestedHeightPx = targetHeightPx,
             layerCount = 1,
-            maxTotalBytes = GraphGeometry.labelMaxBytes(),
-            minWidthPx = 16,
-            minHeightPx = 32
+            maxTotalBytes = maxTotalBytes,
+            minWidthPx = if (vertical) 16 else 48,
+            minHeightPx = if (vertical) 32 else 16
         )
         val bitmap = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
         if (locationLabel.isBlank() && staleSuffix.isBlank()) return bitmap
 
-        val scale = (safeW.toFloat() / labelWidthDp.coerceAtLeast(16f)).coerceAtLeast(0.6f)
-        val safeFontScale = effectiveFontScale.coerceIn(0.85f, GraphGeometry.MAX_BITMAP_FONT_SCALE)
-        val textSizePx = min(
-            cityFontDp * scale * safeFontScale,
-            safeW * 0.62f
-        )
+        val crossPx = (if (vertical) safeW else safeH).toFloat()
+        val scale = (crossPx / referenceCrossDp.coerceAtLeast(16f)).coerceAtLeast(0.6f)
+        val textSizePx = min(cityFontDp * scale, crossPx * 0.62f)
 
         val textPaint = createFlexTextPaint(
             context = context,
-            weight = 500,
+            weight = if (vertical) 500 else 600,
             roundness = 100,
             fallbackFamily = "sans-serif-medium",
-            fallbackStyle = Typeface.NORMAL
+            fallbackStyle = if (vertical) Typeface.NORMAL else Typeface.BOLD
         ).apply {
             color = Color.WHITE
             textSize = textSizePx
             letterSpacing = -0.01f
+            textAlign = when {
+                vertical -> Paint.Align.CENTER
+                isRtl -> Paint.Align.RIGHT
+                else -> Paint.Align.LEFT
+            }
         }
 
-        val availLengthPx = (safeH - 4f * scale).coerceAtLeast(8f)
+        val mainAxisPx = (if (vertical) safeH else safeW).toFloat()
+        val availLengthPx = (mainAxisPx - 4f * scale).coerceAtLeast(8f)
         val fitted = GraphGeometry.ellipsizePreservingSuffix(
             label = locationLabel,
             suffix = staleSuffix,
@@ -1021,13 +1514,19 @@ object ForecastGraphRenderer {
         )
 
         val canvas = Canvas(bitmap)
-        canvas.save()
-        canvas.translate(safeW * 0.5f, safeH * 0.5f)
-        canvas.rotate(-90f)
         val fm = textPaint.fontMetrics
-        val baselineY = -(fm.ascent + fm.descent) * 0.5f
-        canvas.drawText(fitted, 0f, baselineY, textPaint)
-        canvas.restore()
+        if (vertical) {
+            canvas.save()
+            canvas.translate(safeW * 0.5f, safeH * 0.5f)
+            canvas.rotate(-90f)
+            val baselineY = -(fm.ascent + fm.descent) * 0.5f
+            canvas.drawText(fitted, 0f, baselineY, textPaint)
+            canvas.restore()
+        } else {
+            val baselineY = safeH * 0.5f - (fm.ascent + fm.descent) * 0.5f
+            val anchorX = if (isRtl) safeW - 2f * scale else 2f * scale
+            canvas.drawText(fitted, anchorX, baselineY, textPaint)
+        }
 
         return bitmap
     }

@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.time.LocalDate
+import java.util.Locale
 
 class OpenMeteoClientTest {
 
@@ -57,8 +58,8 @@ class OpenMeteoClientTest {
         assertEquals(0, snapshot.daily[0].precipitationProbability)
         assertEquals(100, snapshot.daily[3].precipitationProbability)
         assertEquals(0, snapshot.daily[4].precipitationProbability)
-        assertEquals("Today", snapshot.daily[0].dayPillLabel(LocalDate.of(2026, 4, 14)))
-        assertEquals("Wed", snapshot.daily[1].dayPillLabel(LocalDate.of(2026, 4, 14)))
+        assertEquals("Today", snapshot.daily[0].dayPillLabel(LocalDate.of(2026, 4, 14), locale = Locale.US))
+        assertEquals("Wed", snapshot.daily[1].dayPillLabel(LocalDate.of(2026, 4, 14), locale = Locale.US))
         assertEquals(58, TemperatureUnit.FAHRENHEIT.format(snapshot.daily[0].highCelsius))
         assertEquals(14, TemperatureUnit.CELSIUS.format(snapshot.daily[0].highCelsius))
     }

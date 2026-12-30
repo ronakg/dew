@@ -10,6 +10,20 @@ import org.junit.Test
 
 class CurveGraphGeometryTest {
 
+    private val rainyWeek: List<DailyForecast> = listOf(
+        DailyForecast("2026-12-30", 0, 18.0, 8.0, 10),
+        DailyForecast("2026-12-31", 3, 21.0, 10.0, 20),
+        DailyForecast("2027-01-01", 61, 14.0, 7.0, 65),
+        DailyForecast("2027-01-02", 63, 11.0, 4.0, 80),
+        DailyForecast("2027-01-03", 51, 16.0, 7.0, 35),
+        DailyForecast("2027-01-04", 0, 22.0, 11.0, 10),
+        DailyForecast("2027-01-05", 0, 24.0, 13.0, 5)
+    )
+
+    private val dryWeek: List<DailyForecast> = List(7) { idx ->
+        DailyForecast("2026-12-${24 + idx}", 0, 22.0, 10.0, 5)
+    }
+
     @Test
     fun curveVerticalPaddingAndTemperatureToY_preserveLabelHeadroomAndCenterFlatWeeks() {
         val heightPx = 240f
@@ -41,11 +55,9 @@ class CurveGraphGeometryTest {
         assertEquals(topPad, maxY, 0.01f)
         assertEquals(heightPx - bottomPad, minY, 0.01f)
 
-        // Zero-range week centers vertically instead of pinning both curves to top edge
         val expectedCenter = topPad + (heightPx - topPad - bottomPad) * 0.5f
         assertEquals(expectedCenter, GraphGeometry.temperatureToY(50f, 50f, 50f, topPad, bottomPad, heightPx), 0.01f)
 
-        // Unclamped Today high peak and low trough across legacy, standard, and retina scales
         for (testScale in listOf(0.7f, 1.0f, 2.0f, 3.0f)) {
             val testH = 115f * testScale
             val testText = GraphGeometry.TEMP_TALL_TODAY_FONT_DP * testScale
@@ -67,10 +79,57 @@ class CurveGraphGeometryTest {
     }
 
     @Test
-    fun columnCenters_alignWithSevenEqualColumnsAcrossAnyWidth() {
-        assertEquals(22.2857f, GraphGeometry.columnCenterX(0, count = 7, width = 312f), 0.01f)
-        assertEquals(156f, GraphGeometry.columnCenterX(3, count = 7, width = 312f), 0.01f)
-        assertEquals(500f, GraphGeometry.columnCenterX(3, count = 7, width = 1000f), 0.01f)
+    fun columnCenters_alignInLtrAndMirrorCleanlyInRtl() {
+        assertEquals(22.2857f, GraphGeometry.columnCenterX(0, count = 7, width = 312f, isRtl = false), 0.01f)
+        assertEquals(156f, GraphGeometry.columnCenterX(3, count = 7, width = 312f, isRtl = false), 0.01f)
+        assertEquals(500f, GraphGeometry.columnCenterX(3, count = 7, width = 1000f, isRtl = false), 0.01f)
+
+        // RTL mirrors index 0 to the rightmost column and last index to the leftmost column
+        assertEquals(
+            GraphGeometry.columnCenterX(6, count = 7, width = 312f, isRtl = false),
+            GraphGeometry.columnCenterX(0, count = 7, width = 312f, isRtl = true),
+            0.01f
+        )
+        assertEquals(
+            GraphGeometry.columnCenterX(0, count = 7, width = 312f, isRtl = false),
+            GraphGeometry.columnCenterX(6, count = 7, width = 312f, isRtl = true),
+            0.01f
+        )
+        assertEquals(
+            GraphGeometry.columnCenterX(4, count = 5, width = 250f, isRtl = false),
+            GraphGeometry.columnCenterX(0, count = 5, width = 250f, isRtl = true),
+            0.01f
+        )
+    }
+
+    private fun BitmapBudget.totalBytesForDays(dayCount: Int): Long =
+        curveMaxBytes +
+            locationLabelMaxBytes +
+            dayLabelMaxBytes * dayCount +
+            dateRowMaxBytes +
+            rainRowMaxBytes +
+            rainGraphMaxBytes
+
+    @Test
+    fun fitFontSizeToWidth_clampsWideFourCharTempsWithoutDroppingBelowFloor() {
+        // Fits comfortably -> unchanged
+        assertEquals(
+            26f,
+            GraphGeometry.fitFontSizeToWidth(desiredSizePx = 26f, measuredMaxWidthPx = 42f, allowedWidthPx = 56f, minSizePx = 16f),
+            0.01f
+        )
+        // "104°" / "-18°" exceeds narrow column -> shrinks proportionally
+        assertEquals(
+            20f,
+            GraphGeometry.fitFontSizeToWidth(desiredSizePx = 26f, measuredMaxWidthPx = 52f, allowedWidthPx = 40f, minSizePx = 16f),
+            0.01f
+        )
+        // Extreme squeeze respects minimum legibility floor
+        assertEquals(
+            16f,
+            GraphGeometry.fitFontSizeToWidth(desiredSizePx = 26f, measuredMaxWidthPx = 120f, allowedWidthPx = 20f, minSizePx = 16f),
+            0.01f
+        )
     }
 
     @Test
@@ -97,10 +156,12 @@ class CurveGraphGeometryTest {
     fun todayDotMetrics_andTightSwingPush_adaptOnTightDiurnalSwings() {
         val scale = 2.0f
         val (wideR, wideStroke) = GraphGeometry.todayDotMetrics(diurnalGapPx = 40f, scale = scale)
+        val (spaciousR, _) = GraphGeometry.todayDotMetrics(diurnalGapPx = 40f, scale = scale, isSpacious = true)
         val (tightR, tightStroke) = GraphGeometry.todayDotMetrics(diurnalGapPx = 12f, scale = scale)
 
         assertEquals(GraphGeometry.TODAY_NODE_RADIUS * scale, wideR, 0.01f)
         assertEquals(GraphGeometry.TODAY_NODE_STROKE * scale, wideStroke, 0.01f)
+        assertEquals(GraphGeometry.SPACIOUS_TODAY_NODE_RADIUS * scale, spaciousR, 0.01f)
         assertEquals(GraphGeometry.TIGHT_TODAY_NODE_RADIUS * scale, tightR, 0.01f)
         assertEquals(GraphGeometry.TIGHT_TODAY_NODE_STROKE * scale, tightStroke, 0.01f)
         assertTrue(tightR < wideR)
@@ -113,9 +174,7 @@ class CurveGraphGeometryTest {
     fun slopeLiftAndClampLabelX_preventSteepCurveAndEdgeClipping() {
         val scale = 2.0f
         val highPts = listOf(GraphPoint(20f, 90f), GraphPoint(60f, 30f), GraphPoint(100f, 90f))
-        // Index 0 has much higher neighbor (smaller y=30), so High label lifts upward
         assertTrue(GraphGeometry.slopeLiftPx(highPts, 0, isHigh = true, scale = scale) > 0f)
-        // Peak at index 1 has lower neighbors (larger y=90), so High label does not need upward lift
         assertEquals(0f, GraphGeometry.slopeLiftPx(highPts, 1, isHigh = true, scale = scale), 0.01f)
 
         val clampedLeft = GraphGeometry.clampLabelX(centerX = 10f, halfTextWidth = 18f, haloHalfPx = 3.5f, width = 300f)
@@ -129,13 +188,11 @@ class CurveGraphGeometryTest {
         val charWidth = 8f
         val measure: (String) -> Float = { it.length * charWidth }
 
-        // Fits without truncation
         assertEquals(
             "Denver, CO · 2h",
             GraphGeometry.ellipsizePreservingSuffix("Denver, CO", " · 2h", 200f, measure)
         )
 
-        // Long city truncated while preserving " · 2h"
         val fitted = GraphGeometry.ellipsizePreservingSuffix(
             label = "San Francisco, CA",
             suffix = " · 2h",
@@ -148,13 +205,21 @@ class CurveGraphGeometryTest {
     }
 
     @Test
-    fun constrainedBitmapSize_capsCombinedCurveAndVerticalLabelWithinBinderBudgets() {
-        // API 26-27: 3 curve layers (<= 224 KB) + 1 vertical label (<= 32 KB) <= 256 KB/orientation (<= 512 KB x2)
+    fun constrainedBitmapSizeAndAspectCompensation_preserveBudgetsPortraitRailAndWideStripAspect() {
+        // Legacy API 26-27 (2 buckets): curve + vertical rail stay within 512 KiB total and rail stays portrait
+        val legacyBudget = GraphGeometry.resolveBitmapBudget(
+            sdkInt = Build.VERSION_CODES.O,
+            sizeBucketCount = 2,
+            dayCount = 7,
+            showDates = false,
+            rainMode = RainDisplayMode.TEXT,
+            useTopBar = false
+        )
         val (cwLegacy, chLegacy) = GraphGeometry.constrainedBitmapSize(
             requestedWidthPx = 900,
             requestedHeightPx = 300,
             layerCount = GraphGeometry.CURVE_LAYER_COUNT,
-            maxTotalBytes = GraphGeometry.curveMaxBytes(Build.VERSION_CODES.O),
+            maxTotalBytes = legacyBudget.curveMaxBytes,
             minWidthPx = 120,
             minHeightPx = 36
         )
@@ -162,158 +227,306 @@ class CurveGraphGeometryTest {
             requestedWidthPx = 64,
             requestedHeightPx = 280,
             layerCount = 1,
-            maxTotalBytes = GraphGeometry.labelMaxBytes(Build.VERSION_CODES.O),
+            maxTotalBytes = legacyBudget.locationLabelMaxBytes,
             minWidthPx = 16,
             minHeightPx = 32
         )
         val curveLegacyBytes = GraphGeometry.CURVE_LAYER_COUNT.toLong() * cwLegacy * chLegacy * 4L
         val labelLegacyBytes = lwLegacy.toLong() * lhLegacy * 4L
-        assertTrue(curveLegacyBytes <= GraphGeometry.LEGACY_CURVE_MAX_BYTES)
-        assertTrue(labelLegacyBytes <= GraphGeometry.LEGACY_LABEL_MAX_BYTES)
-        assertTrue((curveLegacyBytes + labelLegacyBytes) * 2L <= 512 * 1024)
-        // Portrait vertical label stays portrait (never distorted to 120px landscape width)
+        assertTrue(curveLegacyBytes <= legacyBudget.curveMaxBytes)
+        assertTrue(labelLegacyBytes <= legacyBudget.locationLabelMaxBytes)
+        assertTrue((curveLegacyBytes + labelLegacyBytes) * 2L <= GraphGeometry.LEGACY_TOTAL_IPC_MAX_BYTES)
         assertTrue("label $lwLegacy x $lhLegacy should remain portrait", lhLegacy > lwLegacy)
 
-        // API 28+: 3 curve layers (<= 2.0 MiB) + 1 vertical label (<= 128 KiB) stays >1 MB below 720p ceiling
-        val (cwModern, chModern) = GraphGeometry.constrainedBitmapSize(
-            requestedWidthPx = 1200,
-            requestedHeightPx = 400,
-            layerCount = GraphGeometry.CURVE_LAYER_COUNT,
-            maxTotalBytes = GraphGeometry.curveMaxBytes(Build.VERSION_CODES.UPSIDE_DOWN_CAKE),
+        // Foldable 6-bucket wide strip: constrainedBitmapSize respects byte cap and aspectCompensationScaleX
+        // restores exact 1:1 display aspect under FillBounds when minHeightPx clamps height.
+        val foldable6Budget = GraphGeometry.resolveBitmapBudget(
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+            sizeBucketCount = 6,
+            dayCount = 7,
+            showDates = true,
+            rainMode = RainDisplayMode.BAR_GRAPH,
+            useTopBar = true
+        )
+        val reqRowW = 1400
+        val reqRowH = 34
+        val (rw, rh) = GraphGeometry.constrainedBitmapSize(
+            requestedWidthPx = reqRowW,
+            requestedHeightPx = reqRowH,
+            layerCount = 1,
+            maxTotalBytes = foldable6Budget.dateRowMaxBytes,
             minWidthPx = 120,
-            minHeightPx = 36
+            minHeightPx = 16
         )
-        val curveModernBytes = GraphGeometry.CURVE_LAYER_COUNT.toLong() * cwModern * chModern * 4L
-        assertTrue(curveModernBytes <= GraphGeometry.MODERN_CURVE_MAX_BYTES)
+        assertTrue(rw.toLong() * rh.toLong() * 4L <= foldable6Budget.dateRowMaxBytes)
+        val scaleXComp = GraphGeometry.aspectCompensationScaleX(rw, rh, reqRowW, reqRowH)
+        val fillStretchX = reqRowW.toFloat() / rw.toFloat()
+        val fillStretchY = reqRowH.toFloat() / rh.toFloat()
+        // Drawn textScaleX * FillBounds horizontal stretch matches FillBounds vertical stretch (1:1 aspect)
+        assertEquals(fillStretchY, scaleXComp * fillStretchX, 0.02f)
 
-        // API 26-28 adds zero day/rain bitmap overhead (Glance Text fallback)
-        assertEquals(0L, GraphGeometry.dayLabelMaxBytes(Build.VERSION_CODES.O))
-        assertEquals(0L, GraphGeometry.rainRowMaxBytes(Build.VERSION_CODES.P))
-
-        // API 29+ combined budget: curve + rail + 7*day + rain = 2352 KiB/orientation (< 2.3 MiB)
-        val modernTotalPerOrientation = GraphGeometry.curveMaxBytes(Build.VERSION_CODES.Q) +
-            GraphGeometry.labelMaxBytes(Build.VERSION_CODES.Q) +
-            7L * GraphGeometry.dayLabelMaxBytes(Build.VERSION_CODES.Q) +
-            GraphGeometry.rainRowMaxBytes(Build.VERSION_CODES.Q)
-        assertTrue(modernTotalPerOrientation <= 2352 * 1024L)
+        val (gw, gh) = GraphGeometry.constrainedBitmapSize(
+            requestedWidthPx = 1500,
+            requestedHeightPx = 140,
+            layerCount = GraphGeometry.RAIN_GRAPH_LAYER_COUNT,
+            maxTotalBytes = foldable6Budget.rainGraphMaxBytes,
+            minWidthPx = 120,
+            minHeightPx = 32
+        )
+        assertTrue(
+            GraphGeometry.RAIN_GRAPH_LAYER_COUNT.toLong() * gw * gh * 4L <= foldable6Budget.rainGraphMaxBytes
+        )
     }
 
     @Test
-    fun rowHeightHelpers_matchEstimateCurveHeightDp() {
-        val standardLayout = WidgetTokens.resolveLayout(widthDp = 360f, heightDp = 186f, fontScale = 1.0f)
-        val dryCurveHeight = GraphGeometry.estimateCurveHeightDp(186f, standardLayout, hasAnyRain = false)
-        val wetCurveHeight = GraphGeometry.estimateCurveHeightDp(186f, standardLayout, hasAnyRain = true)
-        assertEquals(WidgetTokens.ICON_RAIN_GAP_DP, standardLayout.iconRainGapDp)
-        assertEquals(
-            GraphGeometry.rainRowHeightDp(standardLayout) + standardLayout.iconRainGapDp,
-            dryCurveHeight - wetCurveHeight,
-            0.01f
+    fun resolveBitmapBudget_enforcesIpcCeilingsAcrossApiLevelsAndFoldableBuckets() {
+        val sdks = listOf(
+            Build.VERSION_CODES.O,
+            Build.VERSION_CODES.P,
+            Build.VERSION_CODES.Q,
+            Build.VERSION_CODES.UPSIDE_DOWN_CAKE
         )
-        assertTrue(GraphGeometry.dayRowHeightDp(standardLayout) > standardLayout.dayRenderedDp)
+        val bucketsList = listOf(1, 2, 3, 4, 6)
+        val dayCounts = listOf(5, 7)
 
-        val compactLayout = WidgetTokens.resolveLayout(widthDp = 360f, heightDp = 135f, fontScale = 1.0f)
-        val dryCompact = GraphGeometry.estimateCurveHeightDp(135f, compactLayout, hasAnyRain = false)
-        val wetCompact = GraphGeometry.estimateCurveHeightDp(135f, compactLayout, hasAnyRain = true)
-        assertEquals(0, compactLayout.iconRainGapDp)
-        assertEquals(GraphGeometry.rainRowHeightDp(compactLayout), dryCompact - wetCompact, 0.01f)
-    }
-
-    @Test
-    fun resolveLayoutAndEstimateHeights_fitWedPillAcrossAllWidthsHeightsAndFontScales() {
-        val tallWidePixelLayout = WidgetTokens.resolveLayout(widthDp = 400f, heightDp = 212f, fontScale = 1.0f)
-        val tallPixelLayout = WidgetTokens.resolveLayout(widthDp = 360f, heightDp = 212f, fontScale = 1.0f)
-        val standardLayout = WidgetTokens.resolveLayout(widthDp = 360f, heightDp = 186f, fontScale = 1.0f)
-        val previewPhoneLayout = WidgetTokens.resolveLayout(widthDp = 328f, heightDp = 186f, fontScale = 1.0f)
-        val narrowTallLayout = WidgetTokens.resolveLayout(widthDp = 296f, heightDp = 212f, fontScale = 1.0f)
-        val compactHeightLayout = WidgetTokens.resolveLayout(widthDp = 360f, heightDp = 135f, fontScale = 1.0f)
-        val tallLargeFontLayout = WidgetTokens.resolveLayout(widthDp = 360f, heightDp = 212f, fontScale = 1.8f)
-
-        // Tall Pixel 4x2 scales proportionally and earns full 7dp pill pad on wide Pixel 11 Pro XL
-        assertTrue(tallWidePixelLayout.isTall)
-        assertEquals(WidgetTokens.TALL_DAY_PILL_HORIZ_PAD_DP, tallWidePixelLayout.dayPillHorizPadDp)
-        assertEquals(WidgetTokens.TALL_DAY_FONT_DP, tallWidePixelLayout.dayRenderedDp, 0.01f)
-        assertEquals(WidgetTokens.TALL_CURVE_TOP_GAP_DP, tallWidePixelLayout.curveTopGapDp)
-
-        assertTrue(tallPixelLayout.isTall)
-        assertEquals(WidgetTokens.TALL_RAIL_WIDTH_DP, tallPixelLayout.railWidthDp)
-        assertEquals(WidgetTokens.TALL_WEATHER_ICON_DP, tallPixelLayout.weatherIconDp)
-        assertEquals(WidgetTokens.TALL_DAY_FONT_DP, tallPixelLayout.dayRenderedDp, 0.01f)
-        assertEquals(WidgetTokens.TALL_RAIN_FONT_DP, tallPixelLayout.rainBaseDp, 0.01f)
-        assertEquals(WidgetTokens.TALL_RAIL_CITY_FONT_DP, tallPixelLayout.railCityFontDp, 0.01f)
-        assertEquals(WidgetTokens.TALL_ROW_GAP_DP, tallPixelLayout.rowGapDp)
-        assertEquals(WidgetTokens.TALL_ICON_RAIN_GAP_DP, tallPixelLayout.iconRainGapDp)
-
-        // Mutually exclusive 3-tier partition: narrow or large fontScale disables tall tier
-        assertFalse(standardLayout.isTall)
-        assertFalse(narrowTallLayout.isTall)
-        assertFalse(tallLargeFontLayout.isTall)
-        assertEquals(WidgetTokens.RAIL_WIDTH_DP, narrowTallLayout.railWidthDp)
-        assertEquals(WidgetTokens.RAIL_WIDTH_DP, tallLargeFontLayout.railWidthDp)
-
-        assertEquals(WidgetTokens.DAY_FONT_DP, standardLayout.dayRenderedDp, 0.01f)
-        assertEquals(WidgetTokens.DAY_FONT_DP, previewPhoneLayout.dayRenderedDp, 0.01f)
-        assertEquals(WidgetTokens.DAY_PILL_HORIZ_PAD_DP, standardLayout.dayPillHorizPadDp)
-        assertEquals(WidgetTokens.COMPACT_DAY_PILL_HORIZ_PAD_DP, narrowTallLayout.dayPillHorizPadDp)
-        assertEquals(WidgetTokens.COMPACT_PADDING_DP, narrowTallLayout.cardPadDp)
-        assertEquals(WidgetTokens.CARD_PADDING_DP - WidgetTokens.PANE_BOTTOM_OFFSET_DP, standardLayout.paneBottomPadDp)
-        assertEquals(WidgetTokens.CARD_PADDING_DP - WidgetTokens.PANE_BOTTOM_OFFSET_DP, tallPixelLayout.paneBottomPadDp)
-        assertEquals(WidgetTokens.COMPACT_PADDING_DP - WidgetTokens.PANE_BOTTOM_OFFSET_DP, compactHeightLayout.paneBottomPadDp)
-        assertEquals(WidgetTokens.ROW_GAP_DP, standardLayout.rowGapDp)
-        assertEquals(WidgetTokens.ICON_RAIN_GAP_DP, standardLayout.iconRainGapDp)
-        assertEquals(WidgetTokens.COMPACT_ROW_GAP_DP, compactHeightLayout.rowGapDp)
-        assertEquals(0, compactHeightLayout.iconRainGapDp)
-        assertEquals(WidgetTokens.CURVE_TOP_GAP_DP, standardLayout.curveTopGapDp)
-        assertEquals(WidgetTokens.CURVE_TOP_GAP_DP, compactHeightLayout.curveTopGapDp)
-
-        // Exhaustive width x height x fontScale sweep verifying "Wed" (~2.09em Roboto Bold) + Today pill never clips
-        val widths = listOf(220f, 250f, 296f, 315f, 328f, 360f, 400f, 448f)
-        val heights = listOf(135f, 186f, 212f)
-        val scales = listOf(1.0f, 1.15f, 1.8f)
-        for (w in widths) {
-            for (h in heights) {
-                for (s in scales) {
-                    val layout = WidgetTokens.resolveLayout(widthDp = w, heightDp = h, fontScale = s)
-                    val colWidthDp = (w - layout.cardPadDp * 2f - layout.railWidthDp - layout.railGapDp) / 7f
-                    val wedPillWidthDp = layout.dayFontSp * s * 2.09f + layout.dayPillHorizPadDp * 2f
-                    assertTrue(
-                        "width=$w height=$h scale=$s: wedPill=$wedPillWidthDp > colWidth=$colWidthDp",
-                        wedPillWidthDp <= colWidthDp
-                    )
+        for (sdk in sdks) {
+            for (buckets in bucketsList) {
+                for (days in dayCounts) {
+                    for (rainMode in RainDisplayMode.entries) {
+                        for (useTopBar in listOf(false, true)) {
+                            val budget = GraphGeometry.resolveBitmapBudget(
+                                sdkInt = sdk,
+                                sizeBucketCount = buckets,
+                                dayCount = days,
+                                showDates = useTopBar,
+                                rainMode = rainMode,
+                                useTopBar = useTopBar
+                            )
+                            val totalBytes = budget.totalBytesForDays(days) * buckets
+                            val cap = if (sdk < Build.VERSION_CODES.P) {
+                                GraphGeometry.LEGACY_TOTAL_IPC_MAX_BYTES
+                            } else {
+                                GraphGeometry.MODERN_TOTAL_IPC_MAX_BYTES
+                            }
+                            assertTrue(
+                                "sdk=$sdk buckets=$buckets days=$days rain=$rainMode topBar=$useTopBar: total=$totalBytes > cap=$cap",
+                                totalBytes <= cap
+                            )
+                            if (sdk < Build.VERSION_CODES.Q) {
+                                assertEquals(0L, budget.dayLabelMaxBytes)
+                                assertEquals(0L, budget.dateRowMaxBytes)
+                                assertEquals(0L, budget.rainRowMaxBytes)
+                            }
+                            if (sdk < Build.VERSION_CODES.P) {
+                                assertEquals(0L, budget.rainGraphMaxBytes)
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // Rendered rain font size (rainFontSp * fontScale) stays capped at MAX_BITMAP_FONT_SCALE (1.2x)
-        assertEquals(
-            WidgetTokens.RAIN_FONT_DP * GraphGeometry.MAX_BITMAP_FONT_SCALE,
-            tallLargeFontLayout.rainFontSp * 1.8f,
-            0.05f
+        val tablet1Bucket = GraphGeometry.resolveBitmapBudget(
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+            sizeBucketCount = 1,
+            dayCount = 7,
+            showDates = true,
+            rainMode = RainDisplayMode.BAR_GRAPH,
+            useTopBar = true
         )
+        val foldable4Bucket = GraphGeometry.resolveBitmapBudget(
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+            sizeBucketCount = 4,
+            dayCount = 7,
+            showDates = true,
+            rainMode = RainDisplayMode.BAR_GRAPH,
+            useTopBar = true
+        )
+        assertTrue(tablet1Bucket.totalBytesForDays(7) <= GraphGeometry.MODERN_SINGLE_BUCKET_CAP_BYTES)
+        assertTrue(tablet1Bucket.curveMaxBytes > foldable4Bucket.curveMaxBytes)
+        assertTrue(foldable4Bucket.totalBytesForDays(7) * 4L <= GraphGeometry.MODERN_TOTAL_IPC_MAX_BYTES)
+    }
 
-        val rainyCurve = GraphGeometry.estimateCurveHeightDp(
-            widgetHeightDp = 212f,
-            layout = tallPixelLayout,
-            hasAnyRain = true
+    @Test
+    fun resolveLayout_adaptsColumnsVerticalChromeRainTiersAndFontScales() {
+        // 1. Narrow cover screen (236x172) drops 7 -> 5 days
+        val coverLayout = WidgetTokens.resolveLayout(
+            widthDp = 236f,
+            heightDp = 172f,
+            fontScale = 1.0f,
+            days = rainyWeek,
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
         )
-        val dryCurve = GraphGeometry.estimateCurveHeightDp(
-            widgetHeightDp = 212f,
-            layout = tallPixelLayout,
-            hasAnyRain = false
-        )
-        val scaledFontCurve = GraphGeometry.estimateCurveHeightDp(
-            widgetHeightDp = 186f,
-            layout = tallLargeFontLayout,
-            hasAnyRain = true
-        )
+        assertEquals(5, coverLayout.dayCount)
+        assertFalse(coverLayout.useTopBar)
+        assertFalse(coverLayout.showDates)
+        assertEquals(RainDisplayMode.TEXT, coverLayout.rainMode)
 
-        assertTrue("dryCurve=$dryCurve must exceed rainyCurve=$rainyCurve", dryCurve > rainyCurve)
-        assertTrue("rainyCurve=$rainyCurve should exceed 100dp on 212dp Pixel 4x2", rainyCurve > 100f)
-        assertTrue("scaledFontCurve=$scaledFontCurve must obey min floor", scaledFontCurve >= WidgetTokens.CURVE_MIN_HEIGHT_DP)
-        assertEquals(
-            186f - 24f - WidgetTokens.RAIL_REFRESH_HEIGHT_DP - WidgetTokens.RAIL_PIN_SLOT_HEIGHT_DP - WidgetTokens.RAIL_VERTICAL_PAD_DP,
-            GraphGeometry.estimateRailLabelHeightDp(widgetHeightDp = 186f, cardPadDp = 12f),
-            0.01f
+        // 2. Short landscape height (340x135) compacts rail slots and sheds rain % to protect curve
+        val shortLayout = WidgetTokens.resolveLayout(
+            widthDp = 340f,
+            heightDp = 135f,
+            fontScale = 1.0f,
+            days = rainyWeek,
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
         )
+        assertFalse(shortLayout.isTall)
+        assertFalse(shortLayout.isSpacious)
+        assertEquals(WidgetTokens.COMPACT_PADDING_DP, shortLayout.cardPadDp)
+        assertEquals(WidgetTokens.COMPACT_RAIL_REFRESH_HEIGHT_DP, shortLayout.railRefreshHeightDp)
+        assertEquals(WidgetTokens.COMPACT_RAIL_PIN_SLOT_HEIGHT_DP, shortLayout.railPinSlotHeightDp)
+        assertEquals(RainDisplayMode.NONE, shortLayout.rainMode)
+        assertTrue("short curve height=${shortLayout.curveHeightDp} must stay readable", shortLayout.curveHeightDp >= 75f)
+
+        // Short wide landscape (520x135) MUST NOT inflate to tall/spacious icons
+        val shortWideLayout = WidgetTokens.resolveLayout(
+            widthDp = 520f,
+            heightDp = 135f,
+            fontScale = 1.0f,
+            days = rainyWeek,
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        )
+        assertFalse(shortWideLayout.isTall)
+        assertFalse(shortWideLayout.isSpacious)
+        assertEquals(WidgetTokens.COMPACT_WEATHER_ICON_DP, shortWideLayout.weatherIconDp)
+
+        // 3. Standard & Tall 4x2 (360x212 Pixel) preserves existing tall tokens and left rail
+        val tallPixelLayout = WidgetTokens.resolveLayout(
+            widthDp = 360f,
+            heightDp = 212f,
+            fontScale = 1.0f,
+            days = rainyWeek,
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        )
+        assertTrue(tallPixelLayout.isTall)
+        assertFalse(tallPixelLayout.useTopBar)
+        assertEquals(7, tallPixelLayout.dayCount)
+        assertEquals(WidgetTokens.TALL_RAIL_WIDTH_DP, tallPixelLayout.railWidthDp)
+        assertEquals(WidgetTokens.TALL_WEATHER_ICON_DP, tallPixelLayout.weatherIconDp)
+        assertEquals(WidgetTokens.TALL_DAY_FONT_DP, tallPixelLayout.dayRenderedDp, 0.01f)
+        assertEquals(RainDisplayMode.TEXT, tallPixelLayout.rainMode)
+
+        // 4. Expanded 4x3 (360x268) moves rail to top bar + enables short month/date under days
+        val expanded4x3 = WidgetTokens.resolveLayout(
+            widthDp = 360f,
+            heightDp = 268f,
+            fontScale = 1.0f,
+            days = rainyWeek,
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        )
+        assertTrue(expanded4x3.useTopBar)
+        assertTrue(expanded4x3.showDates)
+        assertEquals(0, expanded4x3.railWidthDp)
+        assertEquals(7, expanded4x3.dayCount)
+        assertEquals(RainDisplayMode.TEXT, expanded4x3.rainMode)
+
+        // 5. Tall 4x4 (360x350) upgrades rain % to BAR_GRAPH on API 28+, collapses to NONE on dry weeks
+        val tall4x4Rainy = WidgetTokens.resolveLayout(
+            widthDp = 360f,
+            heightDp = 350f,
+            fontScale = 1.0f,
+            days = rainyWeek,
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        )
+        val tall4x4Dry = WidgetTokens.resolveLayout(
+            widthDp = 360f,
+            heightDp = 350f,
+            fontScale = 1.0f,
+            days = dryWeek,
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        )
+        val tall4x4Api26 = WidgetTokens.resolveLayout(
+            widthDp = 360f,
+            heightDp = 350f,
+            fontScale = 1.0f,
+            days = rainyWeek,
+            sdkInt = Build.VERSION_CODES.O
+        )
+        assertTrue(tall4x4Rainy.isSpacious)
+        assertTrue(tall4x4Rainy.useTopBar)
+        assertTrue(tall4x4Rainy.showDates)
+        assertEquals(RainDisplayMode.BAR_GRAPH, tall4x4Rainy.rainMode)
+        assertEquals(RainDisplayMode.NONE, tall4x4Dry.rainMode)
+        assertTrue("dry 4x4 curve must reclaim rain graph height", tall4x4Dry.curveHeightDp > tall4x4Rainy.curveHeightDp + 50f)
+        // API 26-27 keeps BAR_GRAPH gated off to preserve 512 KiB Binder budget
+        assertEquals(RainDisplayMode.TEXT, tall4x4Api26.rainMode)
+
+        // 6. High fontScale (1.8x) on tall widget does NOT force compact padding/icons, and scales > 1.2x
+        val tallLargeFont = WidgetTokens.resolveLayout(
+            widthDp = 420f,
+            heightDp = 280f,
+            fontScale = 1.8f,
+            days = rainyWeek,
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        )
+        assertTrue(tallLargeFont.isSpacious)
+        assertEquals(WidgetTokens.SPACIOUS_PADDING_DP, tallLargeFont.cardPadDp)
+        assertEquals(GraphGeometry.MAX_BITMAP_FONT_SCALE, tallLargeFont.effectiveFontScale, 0.01f)
+        // Bounded status text never clips at 2.0x fontScale
+        val statusRendered2x = WidgetTokens.resolveLayout(
+            widthDp = 360f,
+            heightDp = 192f,
+            fontScale = 2.0f,
+            days = emptyList(),
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        ).statusFontSp * 2.0f
+        assertTrue("statusRendered2x=$statusRendered2x must stay <= 16dp", statusRendered2x <= 16.05f)
+    }
+
+    @Test
+    fun resolveLayout_sweepsWidthsHeightsAndFontScalesWithZeroPillOverflowOrRainFromHiddenDays() {
+        // Rain only on day 6 (index 5) -> when narrow 5-day mode drops days 5..6, rain collapses to NONE
+        val lateRainOnly = List(7) { idx ->
+            DailyForecast("2026-12-${24 + idx}", 0, 20.0, 10.0, if (idx >= 5) 80 else 0)
+        }
+        val narrowLateRain = WidgetTokens.resolveLayout(
+            widthDp = 236f,
+            heightDp = 186f,
+            fontScale = 1.0f,
+            days = lateRainOnly,
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        )
+        assertEquals(5, narrowLateRain.dayCount)
+        assertEquals(RainDisplayMode.NONE, narrowLateRain.rainMode)
+
+        // Shedding priority on borderline 240dp height at 1.5x font scale: secondary dates shed before primary rain TEXT
+        val tightTopBar = WidgetTokens.resolveLayout(
+            widthDp = 360f,
+            heightDp = 240f,
+            fontScale = 1.5f,
+            days = rainyWeek,
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        )
+        assertTrue(tightTopBar.useTopBar)
+        assertFalse(tightTopBar.showDates)
+        assertEquals(RainDisplayMode.TEXT, tightTopBar.rainMode)
+
+        val widths = listOf(220f, 250f, 296f, 315f, 328f, 360f, 400f, 460f, 540f)
+        val heights = listOf(135f, 172f, 195f, 240f, 280f, 320f, 360f)
+        val scales = listOf(0.85f, 1.0f, 1.15f, 1.4f, 1.8f, 2.0f)
+        for (w in widths) {
+            for (h in heights) {
+                for (s in scales) {
+                    val layout = WidgetTokens.resolveLayout(
+                        widthDp = w,
+                        heightDp = h,
+                        fontScale = s,
+                        days = rainyWeek,
+                        sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                    )
+                    val colWidthDp = layout.paneWidthDp / layout.dayCount.toFloat()
+                    val wedPillWidthDp = layout.dayFontSp * s * 2.09f + layout.dayPillHorizPadDp * 2f
+                    assertTrue(
+                        "w=$w h=$h s=$s days=${layout.dayCount}: wedPill=$wedPillWidthDp > colWidth=$colWidthDp",
+                        wedPillWidthDp <= colWidthDp
+                    )
+                    assertTrue(
+                        "w=$w h=$h s=$s: curveHeight=${layout.curveHeightDp} below floor",
+                        layout.curveHeightDp >= WidgetTokens.CURVE_MIN_HEIGHT_DP
+                    )
+                }
+            }
+        }
     }
 
     @Test

@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -99,6 +100,7 @@ import com.dew.widgets.data.WeatherSnapshot
 import com.dew.widgets.ui.theme.DewTheme
 import com.dew.widgets.util.InstalledWeatherApp
 import com.dew.widgets.util.WeatherAppLauncher
+import com.dew.widgets.widgets.WidgetTokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -108,6 +110,18 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalCoroutinesApi::class)
 private val iconDecodeDispatcher = Dispatchers.IO.limitedParallelism(4)
+
+private enum class PreviewWidgetSize(
+    val shortLabel: String,
+    val contentDescription: String,
+    val maxWidthDp: Int?,
+    val heightDp: Int
+) {
+    COMPACT_3X2("3×2", "3 by 2 narrow 5-day preview", 236, 172),
+    STANDARD_4X2("4×2", "4 by 2 standard preview", null, WidgetTokens.PREVIEW_CARD_HEIGHT_DP),
+    EXPANDED_4X3("4×3", "4 by 3 top bar and dates preview", null, 268),
+    TALL_4X4("4×4", "4 by 4 rain graph preview", null, 350)
+}
 
 private enum class M3eCardPosition {
     TOP,
@@ -146,6 +160,7 @@ fun ConfigScreen(
 
     var coarseRequestedOnce by rememberSaveable { mutableStateOf(false) }
     var showAppPicker by rememberSaveable { mutableStateOf(false) }
+    var previewSize by rememberSaveable { mutableStateOf(PreviewWidgetSize.STANDARD_4X2) }
 
     val coarsePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -255,24 +270,47 @@ fun ConfigScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            WidgetPreviewCard(
-                snapshot = previewSnapshot,
-                unit = state.config.temperatureUnit,
-                refreshInterval = state.config.refreshInterval,
-                onClick = {
-                    val launched = WeatherAppLauncher.launchWeatherApp(
-                        context,
-                        state.config.weatherAppPackage
-                    )
-                    if (!launched) {
-                        screenScope.launch {
-                            snackbarHostState.showSnackbar("No weather app or browser available")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val previewModifier = if (previewSize.maxWidthDp != null) {
+                    Modifier
+                        .widthIn(max = previewSize.maxWidthDp!!.dp)
+                        .fillMaxWidth()
+                } else {
+                    Modifier.fillMaxWidth()
+                }
+                WidgetPreviewCard(
+                    snapshot = previewSnapshot,
+                    unit = state.config.temperatureUnit,
+                    refreshInterval = state.config.refreshInterval,
+                    previewHeightDp = previewSize.heightDp,
+                    onClick = {
+                        val launched = WeatherAppLauncher.launchWeatherApp(
+                            context,
+                            state.config.weatherAppPackage
+                        )
+                        if (!launched) {
+                            screenScope.launch {
+                                snackbarHostState.showSnackbar("No weather app or browser available")
+                            }
                         }
-                    }
-                },
-                onClickLabel = "Test weather app",
-                modifier = Modifier.padding(top = 4.dp)
-            )
+                    },
+                    onClickLabel = "Test weather app",
+                    modifier = previewModifier
+                )
+                ConnectedPillGroup(
+                    options = PreviewWidgetSize.entries,
+                    selected = previewSize,
+                    label = { it.shortLabel },
+                    contentDescription = { it.contentDescription },
+                    onSelect = { previewSize = it }
+                )
+            }
 
             // Group 1: Forecast (Location, Temperature, Refresh)
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -520,8 +558,11 @@ fun ConfigScreen(
                         leading = { TonalIconBadge(iconRes = R.drawable.ic_refresh) }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    RefreshConnectedGroup(
+                    ConnectedPillGroup(
+                        options = RefreshInterval.entries,
                         selected = state.config.refreshInterval,
+                        label = { it.shortLabel },
+                        contentDescription = { it.label },
                         onSelect = viewModel::setRefreshInterval
                     )
                 }
@@ -808,11 +849,13 @@ private fun CompactPillToggle(
 }
 
 @Composable
-private fun RefreshConnectedGroup(
-    selected: RefreshInterval,
-    onSelect: (RefreshInterval) -> Unit
+private fun <T> ConnectedPillGroup(
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    contentDescription: (T) -> String,
+    onSelect: (T) -> Unit
 ) {
-    val intervals = RefreshInterval.entries
     val unselectedColor = DewTheme.surfaces.control
     Row(
         modifier = Modifier
@@ -820,8 +863,8 @@ private fun RefreshConnectedGroup(
             .selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        intervals.forEachIndexed { index, interval ->
-            val isSelected = interval == selected
+        options.forEachIndexed { index, option ->
+            val isSelected = option == selected
             val interactionSource = remember { MutableInteractionSource() }
             val startCorner by animateDpAsState(
                 targetValue = when {
@@ -830,16 +873,16 @@ private fun RefreshConnectedGroup(
                     else -> 4.dp
                 },
                 animationSpec = tween(durationMillis = 180),
-                label = "refreshStartCorner"
+                label = "pillGroupStartCorner"
             )
             val endCorner by animateDpAsState(
                 targetValue = when {
                     isSelected -> 19.dp
-                    index == intervals.lastIndex -> 14.dp
+                    index == options.lastIndex -> 14.dp
                     else -> 4.dp
                 },
                 animationSpec = tween(durationMillis = 180),
-                label = "refreshEndCorner"
+                label = "pillGroupEndCorner"
             )
             val shape = RoundedCornerShape(
                 topStart = startCorner,
@@ -857,13 +900,13 @@ private fun RefreshConnectedGroup(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
-                    .semantics { contentDescription = interval.label }
+                    .semantics { this.contentDescription = contentDescription(option) }
                     .selectable(
                         selected = isSelected,
                         role = Role.RadioButton,
                         interactionSource = interactionSource,
                         indication = null,
-                        onClick = { onSelect(interval) }
+                        onClick = { onSelect(option) }
                     ),
                 contentAlignment = Alignment.Center
             ) {
@@ -878,7 +921,8 @@ private fun RefreshConnectedGroup(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = interval.shortLabel,
+                        text = label(option),
+                        maxLines = 1,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = contentColor

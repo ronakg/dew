@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.util.Locale
 
 class WeatherModelsAndStalenessTest {
 
@@ -63,28 +64,38 @@ class WeatherModelsAndStalenessTest {
         // On fetch day, index 0 is Today (Tue), or compact 3-letter "Tue" on narrow widgets
         val sameDaySlice = snapshot.activeDays(fetchDay)
         assertEquals(7, sameDaySlice.size)
-        assertEquals("Today", sameDaySlice[0].dayPillLabel(fetchDay))
-        assertEquals("Tue", sameDaySlice[0].dayPillLabel(fetchDay, compactToday = true))
+        assertEquals("Today", sameDaySlice[0].dayPillLabel(fetchDay, locale = Locale.US))
+        assertEquals("Tue", sameDaySlice[0].dayPillLabel(fetchDay, compactToday = true, locale = Locale.US))
+        assertEquals("Apr 14", sameDaySlice[0].shortMonthDayLabel(locale = Locale.US))
+        // Non-US locales resolve localized day and month names instead of hardcoded Locale.US
+        assertFalse(
+            sameDaySlice[0].dayPillLabel(fetchDay, compactToday = true, locale = Locale.GERMANY)
+                .equals("Tue", ignoreCase = true)
+        )
+        assertTrue(sameDaySlice[0].shortMonthDayLabel(locale = Locale.FRANCE).contains("14"))
         assertTrue(sameDaySlice[0].isToday(fetchDay))
 
         // After midnight, yesterday (2026-04-14) is dropped and 2026-04-15 becomes Today
         val rolledSlice = snapshot.activeDays(nextDay)
         assertEquals(6, rolledSlice.size)
         assertEquals("2026-04-15", rolledSlice[0].dateIso)
-        assertEquals("Today", rolledSlice[0].dayPillLabel(nextDay))
+        assertEquals("Today", rolledSlice[0].dayPillLabel(nextDay, locale = Locale.US))
         assertFalse(snapshot.daily[0].isToday(nextDay))
-        assertEquals("Tue", snapshot.daily[0].dayPillLabel(nextDay))
+        assertEquals("Tue", snapshot.daily[0].dayPillLabel(nextDay, locale = Locale.US))
     }
 
     @Test
-    fun accessibilitySummary_includesConditionsTemperaturesAndRainChance() {
+    fun accessibilitySummary_includesConditionsTemperaturesAndRespectsVisibleDayCount() {
         val today = LocalDate.of(2026, 4, 14)
         val snapshot = WeatherSnapshot.previewSample(today = today)
-        val summary = snapshot.accessibilitySummary(TemperatureUnit.FAHRENHEIT, today)
+        val summary7 = snapshot.accessibilitySummary(TemperatureUnit.FAHRENHEIT, today, dayCount = 7, locale = Locale.US)
+        val summary5 = snapshot.accessibilitySummary(TemperatureUnit.FAHRENHEIT, today, dayCount = 5, locale = Locale.US)
 
-        assertTrue(summary.contains("San Francisco, CA"))
-        assertTrue(summary.contains("Today: Clear sky, high 64°F, low 46°F, 10% rain"))
-        assertTrue(summary.contains("80% rain"))
+        assertTrue(summary7.startsWith("7-day weather forecast for San Francisco, CA"))
+        assertTrue(summary7.contains("Today: Clear sky, high 64°F, low 46°F, 10% rain"))
+        assertTrue(summary7.contains("80% rain"))
+        assertTrue(summary5.startsWith("5-day weather forecast for San Francisco, CA"))
+        assertFalse(summary5.contains("75°F"))
     }
 
     @Test
