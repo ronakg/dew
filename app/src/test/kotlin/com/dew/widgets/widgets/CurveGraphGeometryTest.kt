@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.pow
 
 class CurveGraphGeometryTest {
 
@@ -538,5 +539,80 @@ class CurveGraphGeometryTest {
         assertTrue(WidgetTokens.hasVisibleRain(listOf(dryDay, wetDay)))
         assertEquals(" ", WidgetTokens.rainChanceText(dryDay))
         assertEquals("10%", WidgetTokens.rainChanceText(wetDay))
+    }
+
+    @Test
+    fun evalCubicBezier_matchesEndpointsLinearXAndMonotoneBounds() {
+        val pts = listOf(
+            GraphPoint(20f, 100f),
+            GraphPoint(80f, 40f),
+            GraphPoint(140f, 95f),
+            GraphPoint(200f, 25f)
+        )
+        val segs = GraphGeometry.monotoneCubicSegments(pts)
+
+        for (i in segs.indices) {
+            val p0 = pts[i]
+            val s = segs[i]
+            assertEquals(p0.y, GraphGeometry.evalCubicBezier(p0.y, s.c1y, s.c2y, s.endY, 0f), 1e-4f)
+            assertEquals(s.endY, GraphGeometry.evalCubicBezier(p0.y, s.c1y, s.c2y, s.endY, 1f), 1e-4f)
+
+            val minY = minOf(p0.y, s.endY)
+            val maxY = maxOf(p0.y, s.endY)
+            for (k in 0..12) {
+                val t = k / 12f
+                val bx = GraphGeometry.evalCubicBezier(p0.x, s.c1x, s.c2x, s.endX, t)
+                val linearX = p0.x + (s.endX - p0.x) * t
+                assertEquals("Fritsch-Carlson x(t) must be strictly linear", linearX, bx, 1e-3f)
+
+                val by = GraphGeometry.evalCubicBezier(p0.y, s.c1y, s.c2y, s.endY, t)
+                assertTrue("by=$by outside [$minY, $maxY]", by in (minY - 0.01f)..(maxY + 0.01f))
+            }
+        }
+    }
+
+    @Test
+    fun bandIntensityFactor_enforcesRangeMonotonicitySpanDampeningAndFlatContinuity() {
+        val flatExpected = GraphGeometry.BAND_GRADIENT_FLAT_NORM.pow(GraphGeometry.BAND_GRADIENT_GAMMA)
+
+        // 1. Flat week continuity: spanC == 0 (or negative) matches spanC -> 0+ continuously
+        val flatLow = GraphGeometry.bandIntensityFactor(0f, spanC = 0f)
+        val flatHigh = GraphGeometry.bandIntensityFactor(1f, spanC = 0f)
+        val flatNeg = GraphGeometry.bandIntensityFactor(1f, spanC = -2f)
+        val nearZeroHi = GraphGeometry.bandIntensityFactor(1f, spanC = 1e-3f)
+        val nearZeroLo = GraphGeometry.bandIntensityFactor(0f, spanC = 1e-3f)
+        assertEquals(flatExpected, flatLow, 1e-5f)
+        assertEquals(flatExpected, flatHigh, 1e-5f)
+        assertEquals(flatExpected, flatNeg, 1e-5f)
+        assertEquals(flatLow, nearZeroHi, 1e-3f)
+        assertEquals(flatLow, nearZeroLo, 1e-3f)
+
+        // 2. Full-range week (>= 4.5°C span): hits exact 0f and 1f endpoints and rises monotonically
+        val minEnd = GraphGeometry.bandIntensityFactor(0f, spanC = 20f)
+        val midPoint = GraphGeometry.bandIntensityFactor(0.5f, spanC = 20f)
+        val maxEnd = GraphGeometry.bandIntensityFactor(1f, spanC = 20f)
+        assertEquals(0f, minEnd, 1e-5f)
+        assertEquals(1f, maxEnd, 1e-5f)
+        assertTrue(minEnd < midPoint && midPoint < maxEnd)
+
+        // 3. Narrow week dampening (2.0°C < 4.5°C): stays compressed around midpoint instead of hitting 0/1
+        val narrowMin = GraphGeometry.bandIntensityFactor(0f, spanC = 2f)
+        val narrowMax = GraphGeometry.bandIntensityFactor(1f, spanC = 2f)
+        assertTrue("narrowMin=$narrowMin should stay > 0.10", narrowMin > 0.10f)
+        assertTrue("narrowMax=$narrowMax should stay < 0.85", narrowMax < 0.85f)
+        assertTrue(narrowMin < narrowMax)
+
+        // 4. Out-of-bounds normalized inputs clamp cleanly to [0, 1]
+        assertEquals(0f, GraphGeometry.bandIntensityFactor(-0.5f, spanC = 20f), 1e-5f)
+        assertEquals(1f, GraphGeometry.bandIntensityFactor(1.5f, spanC = 20f), 1e-5f)
+
+        // 5. V3 alpha/reach bounds: worst-case simultaneous peak overlap stays strictly inside fading tail past mid-stop
+        assertTrue(GraphGeometry.BAND_GRADIENT_FLOOR_ALPHA in 0f..GraphGeometry.BAND_GRADIENT_PEAK_ALPHA)
+        assertTrue(GraphGeometry.BAND_GRADIENT_MIN_REACH in 0f..GraphGeometry.BAND_GRADIENT_MAX_REACH)
+        val peakTailStart = GraphGeometry.BAND_GRADIENT_MAX_REACH * GraphGeometry.BAND_GRADIENT_MID_STOP
+        assertTrue(
+            "Both halves' high-opacity core (0..midStop) must never overlap: 2 * $peakTailStart < 1.0",
+            peakTailStart * 2f < 1f
+        )
     }
 }

@@ -23,6 +23,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sign
 import kotlin.math.sqrt
 
@@ -468,9 +469,9 @@ object WidgetTokens {
 /**
  * Three white-alpha `ARGB_8888` monochrome curve layers tinted live in Glance/Compose via
  * resource-backed `ColorFilter.tint(...)`:
- * - [onSurfaceLayer]: neutral range band (`8%` alpha) + halo-cleared anchored High & Low digits (`100%` Bold)
- * - [highLayer]: semantic red High curve + Today hollow ring
- * - [lowLayer]: semantic blue Low curve + Today hollow ring
+ * - [onSurfaceLayer]: halo-cleared anchored High & Low digits (`100%` Bold)
+ * - [highLayer]: span-dampened semantic red High half-band gradient + High curve + Today hollow ring
+ * - [lowLayer]: span-dampened semantic blue Low half-band gradient + Low curve + Today hollow ring
  */
 data class CurveLayers(
     val onSurfaceLayer: Bitmap,
@@ -515,6 +516,15 @@ object GraphGeometry {
     const val LABEL_HALO_STROKE_DP = 3.5f
     const val CURVE_STROKE_DP = 2.2f
     const val SPACIOUS_CURVE_STROKE_DP = 2.5f
+    const val BAND_GRADIENT_FLOOR_ALPHA = 0.10f
+    const val BAND_GRADIENT_PEAK_ALPHA = 0.40f
+    const val BAND_GRADIENT_MID_STOP = 0.68f
+    const val BAND_GRADIENT_MID_RATIO = 0.24f
+    const val BAND_GRADIENT_MIN_FULL_SPAN_C = 4.5f
+    const val BAND_GRADIENT_FLAT_NORM = 0.45f
+    const val BAND_GRADIENT_GAMMA = 1.12f
+    const val BAND_GRADIENT_MIN_REACH = 0.28f
+    const val BAND_GRADIENT_MAX_REACH = 0.54f
     const val TEMP_TODAY_FONT_DP = 13.0f
     const val TEMP_DAY_FONT_DP = 12.5f
     const val TEMP_TALL_TODAY_FONT_DP = 13.5f
@@ -671,6 +681,31 @@ object GraphGeometry {
         }
         val normalized = ((maxVal - value) / range).coerceIn(0f, 1f)
         return topPad + normalized * plotHeight
+    }
+
+    /**
+     * Span-dampened perceptual intensity factor in `[0, 1]` for a normalized `[0, 1]` position
+     * along the week's High (`0` = coolest High, `1` = hottest High) or Low (`0` = mildest Low,
+     * `1` = coldest Low) curve. Spreads narrower than [BAND_GRADIENT_MIN_FULL_SPAN_C] compress
+     * proportionally toward [BAND_GRADIENT_FLAT_NORM] so small temperature ripples stay calm while
+     * real fronts span the full floor-to-peak range.
+     */
+    fun bandIntensityFactor(normalized: Float, spanC: Float): Float {
+        val clamped = normalized.coerceIn(0f, 1f)
+        val spanFactor = (spanC / BAND_GRADIENT_MIN_FULL_SPAN_C).coerceIn(0f, 1f)
+        val dampened = BAND_GRADIENT_FLAT_NORM + (clamped - BAND_GRADIENT_FLAT_NORM) * spanFactor
+        return dampened.pow(BAND_GRADIENT_GAMMA)
+    }
+
+    /**
+     * Evaluates a 1D cubic Bezier coordinate at parameter [t] in `[0, 1]`.
+     */
+    fun evalCubicBezier(p0: Float, c1: Float, c2: Float, p3: Float, t: Float): Float {
+        val ct = t.coerceIn(0f, 1f)
+        val u = 1f - ct
+        val uu = u * u
+        val tt = ct * ct
+        return uu * u * p0 + 3f * uu * ct * c1 + 3f * u * tt * c2 + tt * ct * p3
     }
 
     /**
@@ -889,6 +924,8 @@ object GraphGeometry {
  * vertical/horizontal location labels.
  */
 object ForecastGraphRenderer {
+
+    private const val BAND_GRADIENT_SUBSTEPS_PER_SEGMENT = 12
 
     private data class AnchoredLabel(
         val text: String,
@@ -1317,15 +1354,6 @@ object ForecastGraphRenderer {
         val lowSegs = GraphGeometry.monotoneCubicSegments(lowPoints)
         val highPath = buildMonotonePath(highPoints, highSegs)
         val lowPath = buildMonotonePath(lowPoints, lowSegs)
-        val bandPath = Path(highPath).apply {
-            lineTo(lowPoints.last().x, lowPoints.last().y)
-            for (i in lowSegs.lastIndex downTo 0) {
-                val seg = lowSegs[i]
-                val prev = lowPoints[i]
-                cubicTo(seg.c2x, seg.c2y, seg.c1x, seg.c1y, prev.x, prev.y)
-            }
-            close()
-        }
 
         val labels = buildList(count * 2) {
             for (i in slice.indices) {
@@ -1390,14 +1418,31 @@ object ForecastGraphRenderer {
         val onSurfaceCanvas = Canvas(onSurfaceBitmap)
         val highCanvas = Canvas(highBitmap)
         val lowCanvas = Canvas(lowBitmap)
-        val allCanvases = arrayOf(onSurfaceCanvas, highCanvas, lowCanvas)
+        val curveCanvases = arrayOf(highCanvas, lowCanvas)
 
-        // 1. Draw neutral range band (onSurface @ 8%) + equal-weight High/Low curves
-        val bandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = whiteWithAlpha(0.08f)
+        // 1. Draw span-dampened split range gradients onto highLayer/lowLayer + equal-weight curves
+        if (highSegs.isNotEmpty() && lowSegs.size == highSegs.size) {
+            val bandPath = Path(highPath).apply {
+                lineTo(lowPoints.last().x, lowPoints.last().y)
+                for (i in lowSegs.lastIndex downTo 0) {
+                    val seg = lowSegs[i]
+                    val prev = lowPoints[i]
+                    cubicTo(seg.c2x, seg.c2y, seg.c1x, seg.c1y, prev.x, prev.y)
+                }
+                close()
+            }
+            drawSplitRangeBand(
+                highCanvas = highCanvas,
+                lowCanvas = lowCanvas,
+                bandPath = bandPath,
+                highPoints = highPoints,
+                lowPoints = lowPoints,
+                highSegs = highSegs,
+                lowSegs = lowSegs,
+                highSpanC = (maxTempC - slice.minOf { it.highCelsius }.toFloat()).coerceAtLeast(0f),
+                lowSpanC = (slice.maxOf { it.lowCelsius }.toFloat() - minTempC).coerceAtLeast(0f)
+            )
         }
-        onSurfaceCanvas.drawPath(bandPath, bandPaint)
 
         val curveStrokeDp = if (isSpacious) GraphGeometry.SPACIOUS_CURVE_STROKE_DP else GraphGeometry.CURVE_STROKE_DP
         val curvePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1410,7 +1455,7 @@ object ForecastGraphRenderer {
         highCanvas.drawPath(highPath, curvePaint)
         lowCanvas.drawPath(lowPath, curvePaint)
 
-        // 2. Clear Today's hollow dot interiors across all 3 layers, then stroke rings cleanly
+        // 2. Clear Today's hollow dot interiors across curve layers, then stroke rings cleanly
         if (todayIndex != null) {
             val todayHigh = highPoints[todayIndex]
             val todayLow = lowPoints[todayIndex]
@@ -1420,7 +1465,7 @@ object ForecastGraphRenderer {
                 isSpacious = isSpacious
             )
 
-            for (canvas in allCanvases) {
+            for (canvas in curveCanvases) {
                 canvas.drawCircle(todayHigh.x, todayHigh.y, todayR, clearFillPaint)
                 canvas.drawCircle(todayLow.x, todayLow.y, todayR, clearFillPaint)
             }
@@ -1434,10 +1479,10 @@ object ForecastGraphRenderer {
             lowCanvas.drawCircle(todayLow.x, todayLow.y, todayR, ringPaint)
         }
 
-        // 3. Clear full glyph interiors + halos across all 3 layers AFTER rings
+        // 3. Clear full glyph interiors + halos across curve layers AFTER rings
         for (label in labels) {
             haloClearPaint.textSize = label.textSizePx
-            for (canvas in allCanvases) {
+            for (canvas in curveCanvases) {
                 canvas.drawText(label.text, label.x, label.baselineY, haloClearPaint)
             }
         }
@@ -1529,6 +1574,171 @@ object ForecastGraphRenderer {
         }
 
         return bitmap
+    }
+
+    private fun drawSplitRangeBand(
+        highCanvas: Canvas,
+        lowCanvas: Canvas,
+        bandPath: Path,
+        highPoints: List<GraphGeometry.GraphPoint>,
+        lowPoints: List<GraphGeometry.GraphPoint>,
+        highSegs: List<GraphGeometry.CubicSegment>,
+        lowSegs: List<GraphGeometry.CubicSegment>,
+        highSpanC: Float,
+        lowSpanC: Float
+    ) {
+        val segCount = highSegs.size
+        val sampleCount = segCount * BAND_GRADIENT_SUBSTEPS_PER_SEGMENT + 1
+        val highMinY = highPoints.minOf { it.y }
+        val highMaxY = highPoints.maxOf { it.y }
+        val highSpanY = highMaxY - highMinY
+        val lowMinY = lowPoints.minOf { it.y }
+        val lowMaxY = lowPoints.maxOf { it.y }
+        val lowSpanY = lowMaxY - lowMinY
+
+        val xs = FloatArray(sampleCount)
+        val yHighs = FloatArray(sampleCount)
+        val yLows = FloatArray(sampleCount)
+        val hiFactors = FloatArray(sampleCount)
+        val loFactors = FloatArray(sampleCount)
+
+        var idx = 0
+        for (s in 0 until segCount) {
+            val hp0 = highPoints[s]
+            val hSeg = highSegs[s]
+            val lp0 = lowPoints[s]
+            val lSeg = lowSegs[s]
+            val startStep = if (s == 0) 0 else 1
+            for (k in startStep..BAND_GRADIENT_SUBSTEPS_PER_SEGMENT) {
+                val t = k.toFloat() / BAND_GRADIENT_SUBSTEPS_PER_SEGMENT.toFloat()
+                val x = hp0.x + (hSeg.endX - hp0.x) * t
+                val yH = GraphGeometry.evalCubicBezier(hp0.y, hSeg.c1y, hSeg.c2y, hSeg.endY, t)
+                val yL = GraphGeometry.evalCubicBezier(lp0.y, lSeg.c1y, lSeg.c2y, lSeg.endY, t)
+                val normH = if (highSpanY < 1e-4f) 0.5f else (highMaxY - yH) / highSpanY
+                val normL = if (lowSpanY < 1e-4f) 0.5f else (yL - lowMinY) / lowSpanY
+
+                xs[idx] = x
+                yHighs[idx] = yH
+                yLows[idx] = yL
+                hiFactors[idx] = GraphGeometry.bandIntensityFactor(normH, highSpanC)
+                loFactors[idx] = GraphGeometry.bandIntensityFactor(normL, lowSpanC)
+                idx++
+            }
+        }
+
+        val indices = ShortArray((sampleCount - 1) * 12)
+        for (i in 0 until sampleCount - 1) {
+            val b = i * 3
+            val n = b + 3
+            val o = i * 12
+            // Outer quad (y0 -> yMid)
+            indices[o] = b.toShort()
+            indices[o + 1] = (b + 1).toShort()
+            indices[o + 2] = n.toShort()
+            indices[o + 3] = (b + 1).toShort()
+            indices[o + 4] = (n + 1).toShort()
+            indices[o + 5] = n.toShort()
+            // Inner quad (yMid -> yEnd)
+            indices[o + 6] = (b + 1).toShort()
+            indices[o + 7] = (b + 2).toShort()
+            indices[o + 8] = (n + 1).toShort()
+            indices[o + 9] = (b + 2).toShort()
+            indices[o + 10] = (n + 2).toShort()
+            indices[o + 11] = (n + 1).toShort()
+        }
+
+        val verts = FloatArray(sampleCount * 6)
+        val colors = IntArray(sampleCount * 3)
+        val meshPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+        }
+
+        drawHalfBandGradient(
+            canvas = highCanvas,
+            bandPath = bandPath,
+            xs = xs,
+            anchorYs = yHighs,
+            oppositeYs = yLows,
+            factors = hiFactors,
+            directionSign = 1f,
+            verts = verts,
+            colors = colors,
+            indices = indices,
+            meshPaint = meshPaint
+        )
+        drawHalfBandGradient(
+            canvas = lowCanvas,
+            bandPath = bandPath,
+            xs = xs,
+            anchorYs = yLows,
+            oppositeYs = yHighs,
+            factors = loFactors,
+            directionSign = -1f,
+            verts = verts,
+            colors = colors,
+            indices = indices,
+            meshPaint = meshPaint
+        )
+    }
+
+    private fun drawHalfBandGradient(
+        canvas: Canvas,
+        bandPath: Path,
+        xs: FloatArray,
+        anchorYs: FloatArray,
+        oppositeYs: FloatArray,
+        factors: FloatArray,
+        directionSign: Float,
+        verts: FloatArray,
+        colors: IntArray,
+        indices: ShortArray,
+        meshPaint: Paint
+    ) {
+        val sampleCount = xs.size
+        val alphaSpan = GraphGeometry.BAND_GRADIENT_PEAK_ALPHA - GraphGeometry.BAND_GRADIENT_FLOOR_ALPHA
+        val reachSpan = GraphGeometry.BAND_GRADIENT_MAX_REACH - GraphGeometry.BAND_GRADIENT_MIN_REACH
+        val clearWhite = whiteWithAlpha(0f)
+
+        for (i in 0 until sampleCount) {
+            val x = xs[i]
+            val y0 = anchorYs[i]
+            val span = ((oppositeYs[i] - y0) * directionSign).coerceAtLeast(0f)
+            val factor = factors[i]
+            val alpha = GraphGeometry.BAND_GRADIENT_FLOOR_ALPHA + alphaSpan * factor
+            val reach = GraphGeometry.BAND_GRADIENT_MIN_REACH + reachSpan * factor
+            val reachDelta = directionSign * span * reach
+
+            val vOff = i * 6
+            verts[vOff] = x
+            verts[vOff + 1] = y0
+            verts[vOff + 2] = x
+            verts[vOff + 3] = y0 + reachDelta * GraphGeometry.BAND_GRADIENT_MID_STOP
+            verts[vOff + 4] = x
+            verts[vOff + 5] = y0 + reachDelta
+
+            val cOff = i * 3
+            colors[cOff] = whiteWithAlpha(alpha)
+            colors[cOff + 1] = whiteWithAlpha(alpha * GraphGeometry.BAND_GRADIENT_MID_RATIO)
+            colors[cOff + 2] = clearWhite
+        }
+
+        canvas.save()
+        canvas.clipPath(bandPath)
+        canvas.drawVertices(
+            Canvas.VertexMode.TRIANGLES,
+            sampleCount * 6,
+            verts,
+            0,
+            null,
+            0,
+            colors,
+            0,
+            indices,
+            0,
+            indices.size,
+            meshPaint
+        )
+        canvas.restore()
     }
 
     private fun whiteWithAlpha(alphaFraction: Float): Int {
