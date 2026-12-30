@@ -109,17 +109,29 @@ private fun SevenDayWidgetRoot(state: CachedWeatherState) {
                 contentScale = ContentScale.FillBounds,
                 colorFilter = ColorFilter.tint(ColorProvider(R.color.widget_surface_container))
             )
-            .padding(layout.cardPadDp.dp),
+            .padding(
+                start = layout.cardPadDp.dp,
+                top = layout.cardPadDp.dp,
+                end = layout.cardPadDp.dp,
+                bottom = layout.paneBottomPadDp.dp
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        WidgetLeftRail(
-            locationLabel = locationLabel,
-            staleAge = staleAge,
-            widgetHeightDp = size.height.value,
-            layout = layout,
-            density = density,
-            openWeatherAction = openWeatherAction
-        )
+        Box(
+            modifier = GlanceModifier
+                .width(layout.railWidthDp.dp)
+                .fillMaxHeight()
+                .padding(bottom = WidgetTokens.PANE_BOTTOM_OFFSET_DP.dp)
+        ) {
+            WidgetLeftRail(
+                locationLabel = locationLabel,
+                staleAge = staleAge,
+                widgetHeightDp = size.height.value,
+                layout = layout,
+                density = density,
+                openWeatherAction = openWeatherAction
+            )
+        }
 
         Spacer(modifier = GlanceModifier.width(layout.railGapDp.dp))
 
@@ -205,8 +217,7 @@ private fun WidgetLeftRail(
 
     Column(
         modifier = GlanceModifier
-            .width(layout.railWidthDp.dp)
-            .fillMaxHeight()
+            .fillMaxSize()
             .background(
                 imageProvider = ImageProvider(R.drawable.bg_rounded_16dp),
                 contentScale = ContentScale.FillBounds,
@@ -426,6 +437,9 @@ private fun PopulatedForecastPane(
 
         // Row 2B: Subdued full-opacity rain % row (omitted entirely on dry weeks)
         if (hasAnyRain) {
+            if (layout.iconRainGapDp > 0) {
+                Spacer(modifier = GlanceModifier.height(layout.iconRainGapDp.dp))
+            }
             if (useRoundedBitmaps) {
                 val rainRowHeightDp = GraphGeometry.rainRowHeightDp(layout)
                 val rainRowBitmap = remember(

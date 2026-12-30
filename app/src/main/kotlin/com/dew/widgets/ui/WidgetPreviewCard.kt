@@ -112,7 +112,12 @@ fun WidgetPreviewCard(
                     }
                 )
                 .clearAndSetSemantics { contentDescription = forecastSummary }
-                .padding(layout.cardPadDp.dp),
+                .padding(
+                    start = layout.cardPadDp.dp,
+                    top = layout.cardPadDp.dp,
+                    end = layout.cardPadDp.dp,
+                    bottom = layout.paneBottomPadDp.dp
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Left vertical tonal rail (concentric 16dp corner radius)
@@ -120,6 +125,7 @@ fun WidgetPreviewCard(
                 modifier = Modifier
                     .width(layout.railWidthDp.dp)
                     .fillMaxHeight()
+                    .padding(bottom = WidgetTokens.PANE_BOTTOM_OFFSET_DP.dp)
                     .clip(RoundedCornerShape(WidgetTokens.RAIL_CORNER_DP.dp))
                     .background(railColor)
                     .padding(bottom = WidgetTokens.RAIL_VERTICAL_PAD_DP.dp),
@@ -264,6 +270,9 @@ fun WidgetPreviewCard(
 
                 // Row 2B: Subdued full-opacity rain % row (omitted on dry weeks)
                 if (hasAnyRain) {
+                    if (layout.iconRainGapDp > 0) {
+                        Spacer(modifier = Modifier.height(layout.iconRainGapDp.dp))
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically

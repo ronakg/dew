@@ -35,6 +35,7 @@ data class WidgetLayoutMetrics(
     val railWidthDp: Int,
     val railGapDp: Int,
     val rowGapDp: Int,
+    val iconRainGapDp: Int,
     val curveTopGapDp: Int,
     val weatherIconDp: Int,
     val dayPillHorizPadDp: Int,
@@ -44,7 +45,10 @@ data class WidgetLayoutMetrics(
     val rainFontSp: Float,
     val railCityFontDp: Float,
     val effectiveFontScale: Float
-)
+) {
+    val paneBottomPadDp: Int
+        get() = cardPadDp - WidgetTokens.PANE_BOTTOM_OFFSET_DP
+}
 
 /**
  * Single source of truth for widget layout dimensions, concentric radii, typography sizes,
@@ -55,6 +59,7 @@ object WidgetTokens {
     const val RAIL_CORNER_DP = 16
     const val CARD_PADDING_DP = 12
     const val COMPACT_PADDING_DP = 8
+    const val PANE_BOTTOM_OFFSET_DP = 6
     const val RAIL_WIDTH_DP = 32
     const val TALL_RAIL_WIDTH_DP = 36
     const val RAIL_GAP_DP = 8
@@ -67,11 +72,13 @@ object WidgetTokens {
     const val TALL_DAY_PILL_HORIZ_PAD_DP = 7
     const val COMPACT_DAY_PILL_HORIZ_PAD_DP = 2
     const val DAY_PILL_VERTICAL_PAD_DP = 1
-    const val ROW_GAP_DP = 2
-    const val TALL_ROW_GAP_DP = 4
-    const val CURVE_TOP_GAP_DP = 6
-    const val TALL_CURVE_TOP_GAP_DP = 8
-    const val COMPACT_CURVE_TOP_GAP_DP = 3
+    const val ROW_GAP_DP = 7
+    const val TALL_ROW_GAP_DP = 10
+    const val COMPACT_ROW_GAP_DP = 2
+    const val ICON_RAIN_GAP_DP = 5
+    const val TALL_ICON_RAIN_GAP_DP = 6
+    const val CURVE_TOP_GAP_DP = 3
+    const val TALL_CURVE_TOP_GAP_DP = 4
 
     const val REFRESH_ICON_DP = 16
     const val PIN_ICON_DP = 13
@@ -110,7 +117,16 @@ object WidgetTokens {
         val cardPadDp = if (isCompactHeight || isCompactWidth) COMPACT_PADDING_DP else CARD_PADDING_DP
         val railWidthDp = if (isTall) TALL_RAIL_WIDTH_DP else RAIL_WIDTH_DP
         val railGapDp = if (isCompactWidth) COMPACT_RAIL_GAP_DP else RAIL_GAP_DP
-        val rowGapDp = if (isTall) TALL_ROW_GAP_DP else ROW_GAP_DP
+        val rowGapDp = when {
+            isTall -> TALL_ROW_GAP_DP
+            isCompactHeight -> COMPACT_ROW_GAP_DP
+            else -> ROW_GAP_DP
+        }
+        val iconRainGapDp = when {
+            isTall -> TALL_ICON_RAIN_GAP_DP
+            isCompactHeight -> 0
+            else -> ICON_RAIN_GAP_DP
+        }
         val desiredDayDp = when {
             isTall -> TALL_DAY_FONT_DP
             isCompactWidth || isCompactHeight -> DAY_COMPACT_FONT_DP
@@ -138,11 +154,7 @@ object WidgetTokens {
         val maxDayRenderedDp = ((colWidthDp - dayPillHorizPadDp * 2f) / 2.2f).coerceAtLeast(8f)
         val dayRenderedDp = min(desiredDayDp * effectiveFontScale, maxDayRenderedDp)
 
-        val curveTopGapDp = when {
-            isTall -> TALL_CURVE_TOP_GAP_DP
-            isCompactHeight -> COMPACT_CURVE_TOP_GAP_DP
-            else -> CURVE_TOP_GAP_DP
-        }
+        val curveTopGapDp = if (isTall) TALL_CURVE_TOP_GAP_DP else CURVE_TOP_GAP_DP
 
         return WidgetLayoutMetrics(
             isTall = isTall,
@@ -150,6 +162,7 @@ object WidgetTokens {
             railWidthDp = railWidthDp,
             railGapDp = railGapDp,
             rowGapDp = rowGapDp,
+            iconRainGapDp = iconRainGapDp,
             curveTopGapDp = curveTopGapDp,
             weatherIconDp = weatherIconDp,
             dayPillHorizPadDp = dayPillHorizPadDp,
@@ -224,11 +237,15 @@ object GraphGeometry {
     const val TEMP_TALL_DAY_FONT_DP = 13.0f
     const val MAX_BITMAP_FONT_SCALE = 1.2f
 
-    // Unit-invariant vertical spread cap (11.5dp/°C == ~6.4dp/°F) uses tall 4x2 height proportionally
-    // on mild weeks while softly bounding ultra-flat 2-4°F weeks
-    const val MAX_DP_PER_CELSIUS = 11.5f
+    // Numeral/degree vertical bounds for Google Sans Flex (glyf ymin=-0.02em..ymax=0.74em)
+    const val TEMP_CAP_HEIGHT_FACTOR = 0.76f
+    const val TEMP_DESCENT_FACTOR = 0.05f
+    const val TODAY_LABEL_OFFSET_DP = 7.5f
+    const val HIGH_LABEL_DAY_OFFSET_DP = 6.5f
+    const val LOW_LABEL_DAY_OFFSET_DP = 4.5f
 
     private const val TEXT_LINE_HEIGHT_FACTOR = 1.36f
+    private const val RAIN_LINE_HEIGHT_FACTOR = 1.22f
 
     fun curveMaxBytes(sdkInt: Int = Build.VERSION.SDK_INT): Long =
         if (sdkInt < Build.VERSION_CODES.P) LEGACY_CURVE_MAX_BYTES.toLong() else MODERN_CURVE_MAX_BYTES.toLong()
@@ -249,7 +266,7 @@ object GraphGeometry {
         dayLabelHeightDp(layout) + WidgetTokens.DAY_PILL_VERTICAL_PAD_DP * 2f
 
     fun rainRowHeightDp(layout: WidgetLayoutMetrics): Float =
-        layout.rainBaseDp * layout.effectiveFontScale * TEXT_LINE_HEIGHT_FACTOR
+        layout.rainBaseDp * layout.effectiveFontScale * RAIN_LINE_HEIGHT_FACTOR
 
     fun columnCenterX(index: Int, count: Int = 7, width: Float): Float {
         return ((index + 0.5f) / count.coerceAtLeast(1).toFloat()) * width
@@ -265,12 +282,12 @@ object GraphGeometry {
         hasAnyRain: Boolean
     ): Float {
         val dayRowDp = dayRowHeightDp(layout)
-        val rainRowDp = if (hasAnyRain) rainRowHeightDp(layout) else 0f
-        val chromeDp = (layout.cardPadDp * 2f) +
+        val rainSlotDp = if (hasAnyRain) layout.iconRainGapDp + rainRowHeightDp(layout) else 0f
+        val chromeDp = (layout.cardPadDp + layout.paneBottomPadDp).toFloat() +
             dayRowDp +
             layout.rowGapDp +
             layout.weatherIconDp +
-            rainRowDp +
+            rainSlotDp +
             layout.curveTopGapDp
         return (widgetHeightDp - chromeDp).coerceAtLeast(WidgetTokens.CURVE_MIN_HEIGHT_DP)
     }
@@ -287,32 +304,32 @@ object GraphGeometry {
         return (railInnerHeight - reserved).coerceAtLeast(32f)
     }
 
+    fun highLabelMinY(tempTextPx: Float, haloHalfPx: Float): Float =
+        tempTextPx * TEMP_CAP_HEIGHT_FACTOR + haloHalfPx + 1f
+
+    fun lowLabelMaxY(heightPx: Float, tempTextPx: Float, haloHalfPx: Float): Float =
+        heightPx - tempTextPx * TEMP_DESCENT_FACTOR - haloHalfPx - 1f
+
     /**
      * Computes asymmetric top/bottom padding inside the curve bitmap so anchored High/Low digits,
      * halos, and slope-aware lifts never clip top or bottom edges while reserving >= 32% of height
-     * for the temperature curves. Caps vertical spread on ultra-flat weeks (unit-invariant across
-     * °F and °C via [rangeCelsius]) and splits slack 65% top / 35% bottom so low digits sit flush
-     * near the bottom edge.
+     * for the temperature curves and using 100% of available plot height across all non-zero ranges.
      */
     fun curveVerticalPaddingPx(
         heightPx: Float,
         tempTextPx: Float,
-        scale: Float,
-        rangeCelsius: Float
+        scale: Float
     ): Pair<Float, Float> {
         val maxPad = heightPx * 0.34f
         val minPad = (TODAY_NODE_RADIUS + TODAY_NODE_STROKE + 1f) * scale
         val haloHalf = (LABEL_HALO_STROKE_DP * 0.5f) * scale
-        val topNeed = max(20f * scale, tempTextPx + 7.5f * scale + haloHalf)
-        val bottomNeed = max(18.5f * scale, tempTextPx + 6.0f * scale + haloHalf)
-        val baseTop = topNeed.coerceIn(minPad, max(minPad, maxPad))
-        val baseBottom = bottomNeed.coerceIn(minPad, max(minPad, maxPad))
-
-        val availPlotH = (heightPx - baseTop - baseBottom).coerceAtLeast(1f)
-        val maxSpreadPx = rangeCelsius.coerceAtLeast(0.5f) * MAX_DP_PER_CELSIUS * scale
-        val effectivePlotH = min(availPlotH, max(availPlotH * 0.70f, maxSpreadPx))
-        val slack = (availPlotH - effectivePlotH).coerceAtLeast(0f)
-        return (baseTop + slack * 0.65f) to (baseBottom + slack * 0.35f)
+        val topNeed = highLabelMinY(tempTextPx, haloHalf) + TODAY_LABEL_OFFSET_DP * scale
+        val bottomNeed = (heightPx - lowLabelMaxY(heightPx, tempTextPx, haloHalf)) +
+            tempTextPx * TEMP_CAP_HEIGHT_FACTOR +
+            TODAY_LABEL_OFFSET_DP * scale
+        val topPad = topNeed.coerceIn(minPad, max(minPad, maxPad))
+        val bottomPad = bottomNeed.coerceIn(minPad, max(minPad, maxPad))
+        return topPad to bottomPad
     }
 
     /**
@@ -769,13 +786,11 @@ object ForecastGraphRenderer {
 
         val maxTempC = slice.maxOf { it.highCelsius }.toFloat()
         val minTempC = slice.minOf { it.lowCelsius }.toFloat()
-        val rangeCelsius = (maxTempC - minTempC).coerceAtLeast(0f)
 
         val (topPad, bottomPad) = GraphGeometry.curveVerticalPaddingPx(
             heightPx = height,
             tempTextPx = tempTodaySizePx,
-            scale = scale,
-            rangeCelsius = rangeCelsius
+            scale = scale
         )
 
         val highPoints = List(count) { i ->
@@ -828,9 +843,9 @@ object ForecastGraphRenderer {
 
                 val hText = "${unit.format(slice[i].highCelsius)}°"
                 val hHalfW = measurePaint.measureText(hText) * 0.5f
-                val hBaseOffset = (if (isToday) 7.5f else 6.5f) * scale
+                val hBaseOffset = (if (isToday) GraphGeometry.TODAY_LABEL_OFFSET_DP else GraphGeometry.HIGH_LABEL_DAY_OFFSET_DP) * scale
                 val hLift = GraphGeometry.slopeLiftPx(highPoints, i, isHigh = true, scale = scale)
-                val hMinY = -measurePaint.ascent() + haloHalfPx + 1f
+                val hMinY = GraphGeometry.highLabelMinY(tempSize, haloHalfPx)
                 val hY = (highPoints[i].y - hBaseOffset - hLift - tightPush).coerceAtLeast(hMinY)
                 add(
                     AnchoredLabel(
@@ -843,10 +858,10 @@ object ForecastGraphRenderer {
 
                 val lText = "${unit.format(slice[i].lowCelsius)}°"
                 val lHalfW = measurePaint.measureText(lText) * 0.5f
-                val lCapHeight = tempSize * 0.74f
-                val lBaseOffset = lCapHeight + (if (isToday) 5.5f else 4.5f) * scale
+                val lCapHeight = tempSize * GraphGeometry.TEMP_CAP_HEIGHT_FACTOR
+                val lBaseOffset = lCapHeight + (if (isToday) GraphGeometry.TODAY_LABEL_OFFSET_DP else GraphGeometry.LOW_LABEL_DAY_OFFSET_DP) * scale
                 val lLift = GraphGeometry.slopeLiftPx(lowPoints, i, isHigh = false, scale = scale)
-                val lMaxY = height - measurePaint.descent() - haloHalfPx - 1f
+                val lMaxY = GraphGeometry.lowLabelMaxY(height, tempSize, haloHalfPx)
                 val lY = (lowPoints[i].y + lBaseOffset + lLift + tightPush).coerceAtMost(lMaxY)
                 add(
                     AnchoredLabel(

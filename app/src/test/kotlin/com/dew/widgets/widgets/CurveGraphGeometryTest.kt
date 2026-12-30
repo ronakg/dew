@@ -14,15 +14,26 @@ class CurveGraphGeometryTest {
     fun curveVerticalPaddingAndTemperatureToY_preserveLabelHeadroomAndCenterFlatWeeks() {
         val heightPx = 240f
         val scale = 2.0f
+        val tempTextPx = 26f
         val (topPad, bottomPad) = GraphGeometry.curveVerticalPaddingPx(
             heightPx = heightPx,
-            tempTextPx = 26f,
-            scale = scale,
-            rangeCelsius = 20f
+            tempTextPx = tempTextPx,
+            scale = scale
         )
 
-        assertTrue("topPad=$topPad must clear high text", topPad >= 26f)
-        assertTrue("bottomPad=$bottomPad must clear low text", bottomPad >= 26f)
+        val haloHalf = (GraphGeometry.LABEL_HALO_STROKE_DP * 0.5f) * scale
+        val expectedTopNeed = GraphGeometry.highLabelMinY(tempTextPx, haloHalf) +
+            GraphGeometry.TODAY_LABEL_OFFSET_DP * scale
+        val expectedBottomNeed = (heightPx - GraphGeometry.lowLabelMaxY(heightPx, tempTextPx, haloHalf)) +
+            tempTextPx * GraphGeometry.TEMP_CAP_HEIGHT_FACTOR +
+            GraphGeometry.TODAY_LABEL_OFFSET_DP * scale
+        assertEquals(expectedTopNeed, topPad, 0.01f)
+        assertEquals(expectedBottomNeed, bottomPad, 0.01f)
+        assertTrue("topPad=$topPad must clear high cap height", topPad >= tempTextPx * GraphGeometry.TEMP_CAP_HEIGHT_FACTOR)
+        assertTrue(
+            "bottomPad=$bottomPad must clear low numeral bounds",
+            bottomPad >= tempTextPx * (GraphGeometry.TEMP_CAP_HEIGHT_FACTOR + GraphGeometry.TEMP_DESCENT_FACTOR)
+        )
         assertTrue("plotHeight must stay >= 32% of height", (heightPx - topPad - bottomPad) >= heightPx * 0.31f)
 
         val maxY = GraphGeometry.temperatureToY(66f, 42f, 66f, topPad, bottomPad, heightPx)
@@ -30,51 +41,29 @@ class CurveGraphGeometryTest {
         assertEquals(topPad, maxY, 0.01f)
         assertEquals(heightPx - bottomPad, minY, 0.01f)
 
-        // Flat temperature week centers vertically instead of pinning both curves to top edge
+        // Zero-range week centers vertically instead of pinning both curves to top edge
         val expectedCenter = topPad + (heightPx - topPad - bottomPad) * 0.5f
         assertEquals(expectedCenter, GraphGeometry.temperatureToY(50f, 50f, 50f, topPad, bottomPad, heightPx), 0.01f)
 
-        // Today ring + unclamped low label clearance check (tempText + 5.5dp + haloHalf + 1px)
-        val haloHalf = (GraphGeometry.LABEL_HALO_STROKE_DP * 0.5f) * scale
-        assertTrue(
-            "bottomPad=$bottomPad must clear Today's unclamped low label + ring",
-            bottomPad >= 26f + 5.5f * scale + haloHalf + 1f
-        )
+        // Unclamped Today high peak and low trough across legacy, standard, and retina scales
+        for (testScale in listOf(0.7f, 1.0f, 2.0f, 3.0f)) {
+            val testH = 115f * testScale
+            val testText = GraphGeometry.TEMP_TALL_TODAY_FONT_DP * testScale
+            val testHaloHalf = (GraphGeometry.LABEL_HALO_STROKE_DP * 0.5f) * testScale
+            val (tPad, bPad) = GraphGeometry.curveVerticalPaddingPx(
+                heightPx = testH,
+                tempTextPx = testText,
+                scale = testScale
+            )
+            val hMinY = GraphGeometry.highLabelMinY(testText, testHaloHalf)
+            val hUnclamped = tPad - GraphGeometry.TODAY_LABEL_OFFSET_DP * testScale
+            assertTrue("scale=$testScale: hUnclamped=$hUnclamped < hMinY=$hMinY", hUnclamped >= hMinY - 0.01f)
 
-        // Mild 6.7°C (12°F) week at realistic tall 4x2 curve height (115dp = 230px) uses full proportional height
-        val (mildTallTop, mildTallBottom) = GraphGeometry.curveVerticalPaddingPx(
-            heightPx = 230f,
-            tempTextPx = 26f,
-            scale = scale,
-            rangeCelsius = 6.7f
-        )
-        val (wideTallTop, wideTallBottom) = GraphGeometry.curveVerticalPaddingPx(
-            heightPx = 230f,
-            tempTextPx = 26f,
-            scale = scale,
-            rangeCelsius = 20f
-        )
-        assertEquals(wideTallTop, mildTallTop, 0.01f)
-        assertEquals(wideTallBottom, mildTallBottom, 0.01f)
-
-        // Ultra-flat 2.5°C (4.5°F) week caps spread & splits slack 65% top / 35% bottom
-        val (flatTop, flatBottom) = GraphGeometry.curveVerticalPaddingPx(
-            heightPx = 300f,
-            tempTextPx = 26f,
-            scale = scale,
-            rangeCelsius = 2.5f
-        )
-        val (wideTop, wideBottom) = GraphGeometry.curveVerticalPaddingPx(
-            heightPx = 300f,
-            tempTextPx = 26f,
-            scale = scale,
-            rangeCelsius = 20f
-        )
-        assertTrue("flatTop=$flatTop should exceed wideTop=$wideTop", flatTop > wideTop)
-        assertTrue("flatBottom=$flatBottom should exceed wideBottom=$wideBottom", flatBottom > wideBottom)
-        val topDelta = flatTop - wideTop
-        val bottomDelta = flatBottom - wideBottom
-        assertEquals(0.65f / 0.35f, topDelta / bottomDelta, 0.02f)
+            val lMaxY = GraphGeometry.lowLabelMaxY(testH, testText, testHaloHalf)
+            val lUnclamped = (testH - bPad) + testText * GraphGeometry.TEMP_CAP_HEIGHT_FACTOR +
+                GraphGeometry.TODAY_LABEL_OFFSET_DP * testScale
+            assertTrue("scale=$testScale: lUnclamped=$lUnclamped > lMaxY=$lMaxY", lUnclamped <= lMaxY + 0.01f)
+        }
     }
 
     @Test
@@ -211,12 +200,22 @@ class CurveGraphGeometryTest {
 
     @Test
     fun rowHeightHelpers_matchEstimateCurveHeightDp() {
-        val layout = WidgetTokens.resolveLayout(widthDp = 360f, heightDp = 186f, fontScale = 1.0f)
-        val dryCurveHeight = GraphGeometry.estimateCurveHeightDp(186f, layout, hasAnyRain = false)
-        val wetCurveHeight = GraphGeometry.estimateCurveHeightDp(186f, layout, hasAnyRain = true)
-        val expectedRainHeight = GraphGeometry.rainRowHeightDp(layout)
-        assertEquals(expectedRainHeight, dryCurveHeight - wetCurveHeight, 0.01f)
-        assertTrue(GraphGeometry.dayRowHeightDp(layout) > layout.dayRenderedDp)
+        val standardLayout = WidgetTokens.resolveLayout(widthDp = 360f, heightDp = 186f, fontScale = 1.0f)
+        val dryCurveHeight = GraphGeometry.estimateCurveHeightDp(186f, standardLayout, hasAnyRain = false)
+        val wetCurveHeight = GraphGeometry.estimateCurveHeightDp(186f, standardLayout, hasAnyRain = true)
+        assertEquals(WidgetTokens.ICON_RAIN_GAP_DP, standardLayout.iconRainGapDp)
+        assertEquals(
+            GraphGeometry.rainRowHeightDp(standardLayout) + standardLayout.iconRainGapDp,
+            dryCurveHeight - wetCurveHeight,
+            0.01f
+        )
+        assertTrue(GraphGeometry.dayRowHeightDp(standardLayout) > standardLayout.dayRenderedDp)
+
+        val compactLayout = WidgetTokens.resolveLayout(widthDp = 360f, heightDp = 135f, fontScale = 1.0f)
+        val dryCompact = GraphGeometry.estimateCurveHeightDp(135f, compactLayout, hasAnyRain = false)
+        val wetCompact = GraphGeometry.estimateCurveHeightDp(135f, compactLayout, hasAnyRain = true)
+        assertEquals(0, compactLayout.iconRainGapDp)
+        assertEquals(GraphGeometry.rainRowHeightDp(compactLayout), dryCompact - wetCompact, 0.01f)
     }
 
     @Test
@@ -242,6 +241,7 @@ class CurveGraphGeometryTest {
         assertEquals(WidgetTokens.TALL_RAIN_FONT_DP, tallPixelLayout.rainBaseDp, 0.01f)
         assertEquals(WidgetTokens.TALL_RAIL_CITY_FONT_DP, tallPixelLayout.railCityFontDp, 0.01f)
         assertEquals(WidgetTokens.TALL_ROW_GAP_DP, tallPixelLayout.rowGapDp)
+        assertEquals(WidgetTokens.TALL_ICON_RAIN_GAP_DP, tallPixelLayout.iconRainGapDp)
 
         // Mutually exclusive 3-tier partition: narrow or large fontScale disables tall tier
         assertFalse(standardLayout.isTall)
@@ -255,8 +255,15 @@ class CurveGraphGeometryTest {
         assertEquals(WidgetTokens.DAY_PILL_HORIZ_PAD_DP, standardLayout.dayPillHorizPadDp)
         assertEquals(WidgetTokens.COMPACT_DAY_PILL_HORIZ_PAD_DP, narrowTallLayout.dayPillHorizPadDp)
         assertEquals(WidgetTokens.COMPACT_PADDING_DP, narrowTallLayout.cardPadDp)
+        assertEquals(WidgetTokens.CARD_PADDING_DP - WidgetTokens.PANE_BOTTOM_OFFSET_DP, standardLayout.paneBottomPadDp)
+        assertEquals(WidgetTokens.CARD_PADDING_DP - WidgetTokens.PANE_BOTTOM_OFFSET_DP, tallPixelLayout.paneBottomPadDp)
+        assertEquals(WidgetTokens.COMPACT_PADDING_DP - WidgetTokens.PANE_BOTTOM_OFFSET_DP, compactHeightLayout.paneBottomPadDp)
+        assertEquals(WidgetTokens.ROW_GAP_DP, standardLayout.rowGapDp)
+        assertEquals(WidgetTokens.ICON_RAIN_GAP_DP, standardLayout.iconRainGapDp)
+        assertEquals(WidgetTokens.COMPACT_ROW_GAP_DP, compactHeightLayout.rowGapDp)
+        assertEquals(0, compactHeightLayout.iconRainGapDp)
         assertEquals(WidgetTokens.CURVE_TOP_GAP_DP, standardLayout.curveTopGapDp)
-        assertEquals(WidgetTokens.COMPACT_CURVE_TOP_GAP_DP, compactHeightLayout.curveTopGapDp)
+        assertEquals(WidgetTokens.CURVE_TOP_GAP_DP, compactHeightLayout.curveTopGapDp)
 
         // Exhaustive width x height x fontScale sweep verifying "Wed" (~2.09em Roboto Bold) + Today pill never clips
         val widths = listOf(220f, 250f, 296f, 315f, 328f, 360f, 400f, 448f)
